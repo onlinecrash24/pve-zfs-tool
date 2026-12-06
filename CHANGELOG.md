@@ -7,6 +7,31 @@ the release notes (or the annotated tag they come from) instead.
 Full history and container images: <https://github.com/onlinecrash24/pve-zfs-tool/releases>
 
 
+## v0.9.946 -- 2026-12-06
+
+v0.9.946 — the image takes Debian's security updates on every build
+
+Found on v0.9.945: the python:3.14-slim base image was nine days old, and
+six packages from Debian's stable-security were pending in the released
+image -- OpenSSL 3.5.10, libzstd and passwd among them. The base image is
+only rebuilt upstream every few weeks, so anything Debian fixes in between
+was missing until then.
+
+The build now runs apt-get dist-upgrade before installing its packages. CI
+passes a value that changes on every run, so the upgrade layer is never
+replayed from the build cache, and a new step after the push simulates an
+upgrade inside the finished image and fails the build if anything is still
+pending.
+
+This release ships OpenSSL 3.5.10-1~deb13u1 and the other five updates.
+Nothing changes in the application itself. To check an image yourself:
+
+  docker run --rm -u 0 --entrypoint sh ghcr.io/onlinecrash24/pve-zfs-tool:latest \
+    -c 'apt-get update -qq && apt list --upgradable 2>/dev/null'
+
+An image is as current as its last build: updates Debian publishes after a
+release arrive with the next one.
+
 ## v0.9.945 -- 2026-12-06
 
 v0.9.945 — support link moves to Ko-fi
