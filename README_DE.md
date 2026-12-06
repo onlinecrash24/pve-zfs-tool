@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://buymeacoffee.com/onlinecrash24" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%23FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+  <a href="https://ko-fi.com/onlinecrash24" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%23FFDD00?style=for-the-badge&logo=kofi&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
 ## Worum es geht
@@ -391,7 +391,7 @@ einvendort ist, bleiben Sache eines Image-Scans (Trivy o. ä. gegen
 
 Das Tool ist kostenlos und bleibt es. Wenn es dir einen Nachmittag erspart,
 ist ein Kaffee eine schöne Art, das zu sagen:
-[buymeacoffee.com/onlinecrash24](https://buymeacoffee.com/onlinecrash24). Fehlerberichte und Praxisbefunde
+[ko-fi.com/onlinecrash24](https://ko-fi.com/onlinecrash24). Fehlerberichte und Praxisbefunde
 sind genauso viel wert -- das meiste hier ist aus einem entstanden.
 
 ## Lizenz
