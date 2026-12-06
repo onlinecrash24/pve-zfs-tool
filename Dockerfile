@@ -1,9 +1,21 @@
 FROM python:3.14-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Debian security updates on every build. The base image is rebuilt upstream
+# only every few weeks, so packages from stable-security (OpenSSL, zstd,
+# passwd ...) would otherwise be missing until then -- found on v0.9.945:
+# base image of 27.11., six pending updates on 06.12.
+# APT_REFRESH changes per CI run; a changed build arg invalidates the cached
+# layer, which would otherwise replay an old upgrade forever. A local build
+# without the arg simply uses its own cache.
+ARG APT_REFRESH=local
+RUN echo "apt refresh: $APT_REFRESH" \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     openssh-client \
     tzdata \
     fonts-dejavu \
+    && apt-get autoremove -y --purge \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

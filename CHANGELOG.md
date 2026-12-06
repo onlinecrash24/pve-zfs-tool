@@ -7,6 +7,19 @@ the release notes (or the annotated tag they come from) instead.
 Full history and container images: <https://github.com/onlinecrash24/pve-zfs-tool/releases>
 
 
+## v0.9.945 -- 2026-12-06
+
+v0.9.945 — support link moves to Ko-fi
+
+The support link now points to ko-fi.com/onlinecrash24: the Sponsor
+button on GitHub, the badge and the support section in both READMEs, the
+login page footer and the button in the sidebar. Nothing else changes in
+the application.
+
+The image is rebuilt on the current base, so it picks up the Python 3.14
+and Debian package state of the build day. pip-audit on the pinned set is
+clean.
+
 ## v0.9.944 -- 2026-11-19
 
 v0.9.944 — gunicorn 27.0.1
