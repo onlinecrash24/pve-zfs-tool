@@ -671,7 +671,7 @@ pre.output {
     .form-row { flex-direction: column; }
 }
 
-/* Buy Me a Coffee: the same yellow pill everywhere it appears */
+/* Support link (Ko-fi): the same yellow pill everywhere it appears */
 .bmc-btn {
     display: inline-flex;
     align-items: center;
