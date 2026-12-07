@@ -73,7 +73,7 @@ start at the [README](README.md).
 
 ## Miyagi©
 
-> Miyagi© is a protected name of [sysops](https://sysops.de). The concept and the script are theirs — thank you. This tool does not ship the script; it fetches it on the backup host from the upstream repository and does the handwork around it.
+> Miyagi© is a protected name of [sysops GmbH](https://sysops.de). The concept and the script are theirs — thank you. This tool does not ship the script; it fetches it on the backup host from the upstream repository and does the handwork around it.
 - **What it is** -- A backup host that is off most of the day: it wakes, pulls the ZFS replicas with bashclub-zsync, has the source back itself up to the Proxmox Backup Server, runs prune, garbage collection and verify once a week, and shuts down again. A menu entry of its own next to Replication sets it up, runs it and watches it
 - **Setup on the backup host** -- Step by step with the state of each: clone the script (the installed commit is shown), install zsync and checkzfs, SSH trust to the source (the same restricted key as for replication), Wake-on-LAN, "expected offline". Upstream's default hooks are listed and offered one by one, never switched on unasked -- they clear logs and turn off PVE notifications. An install directory that somebody else filled is left alone
 - **Setup on the source** -- The result directory the run writes into is created (no Checkmk agent needed), the PBS storage is looked up, datasets are tagged with the checklist from Replication

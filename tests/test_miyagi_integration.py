@@ -312,10 +312,13 @@ def test_the_view_carries_the_credit_and_the_link_in_both_languages():
     with open(os.path.join(root, "app", "static", "js", "i18n.js"), encoding="utf-8") as f:
         i18n = f.read()
     credits = re.findall(r"^\s+miy_credit: \"(.*)\",$", i18n, re.M)
-    assert len(credits) == 2 and all("sysops" in c and "Miyagi©" in c for c in credits)
+    assert len(credits) == 2 and all("sysops GmbH" in c and "Miyagi©" in c for c in credits)
+    # the menu entry reads the same in both languages
+    assert re.findall(r"^\s+nav_miyagi: \"(.*)\",$", i18n, re.M) == ["Miyagi© by sysops"] * 2
     with open(os.path.join(root, "app", "static", "js", "app.js"), encoding="utf-8") as f:
         js = f.read()
     assert 'const MIYAGI_URL = "https://sysops.de";' in js
     assert 'rel: "noopener noreferrer"' in js
+    assert 'className: "sysops-btn", href: MIYAGI_URL' in js       # a button, not a bare text link
     with open(os.path.join(root, "app", "templates", "index.html"), encoding="utf-8") as f:
         assert 'data-view="miyagi"' in f.read()

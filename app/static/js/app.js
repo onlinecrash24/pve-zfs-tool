@@ -4486,11 +4486,20 @@ function _cycleChip(state, label, title) {
                        style: "margin:0 6px 4px 0;font-weight:600" }, label);
 }
 
+const SYSOPS_LOGO = "/static/img/sysops-logo.png";
+
+// The credit line with a button to sysops on the right. The logo is sysops'
+// own file; where it is not present the button simply shows the name.
 function _miyagiCredit() {
-    const p = h("p", { className: "muted", style: "margin:0;font-size:13px" });
-    p.appendChild(document.createTextNode(t("miy_credit") + " "));
-    p.appendChild(h("a", { href: MIYAGI_URL, target: "_blank", rel: "noopener noreferrer" }, "sysops.de"));
-    return p;
+    const logo = h("img", { src: SYSOPS_LOGO, alt: "", className: "sysops-btn-logo" });
+    logo.addEventListener("error", () => logo.remove());
+    const btn = h("a", { className: "sysops-btn", href: MIYAGI_URL, target: "_blank",
+                         rel: "noopener noreferrer", title: t("miy_sysops_btn") },
+        [logo, h("span", {}, "sysops.de")]);
+    return h("div", { className: "sysops-credit" }, [
+        h("p", { className: "muted", style: "margin:0;font-size:13px" }, t("miy_credit")),
+        btn,
+    ]);
 }
 
 // The last run of a pull setup as the source knows it. Returns null when the

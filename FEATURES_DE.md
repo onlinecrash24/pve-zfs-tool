@@ -73,7 +73,7 @@ worauf es zugreift, steht in der [README](README_DE.md).
 
 ## Miyagi©
 
-> Miyagi© ist eine geschützte Bezeichnung von [sysops](https://sysops.de). Konzept und Skript stammen von sysops — danke. Das Tool liefert das Skript nicht mit; es holt es auf dem Backup-Host aus dem Upstream-Repository und übernimmt die Handarbeit drumherum.
+> Miyagi© ist eine geschützte Bezeichnung der [sysops GmbH](https://sysops.de). Konzept und Skript stammen von sysops — danke. Das Tool liefert das Skript nicht mit; es holt es auf dem Backup-Host aus dem Upstream-Repository und übernimmt die Handarbeit drumherum.
 - **Was es ist** -- Ein Backup-Host, der die meiste Zeit aus ist: Er wacht auf, zieht die ZFS-Replikate mit bashclub-zsync, lässt die Quelle auf den Proxmox Backup Server sichern, erledigt einmal pro Woche Prune, Garbage Collection und Verify und fährt wieder herunter. Ein eigener Menüpunkt neben Replikation richtet ihn ein, betreibt und überwacht ihn
 - **Einrichtung auf dem Backup-Host** -- Schritt für Schritt mit dem Zustand jedes Schritts: Skript klonen (der installierte Commit wird gezeigt), zsync und checkzfs installieren, SSH-Vertrauen zur Quelle (derselbe eingeschränkte Schlüssel wie bei der Replikation), Wake-on-LAN, „Erwartet offline“. Die Standard-Hooks von Upstream werden aufgelistet und einzeln angeboten, nie ungefragt aktiviert -- sie leeren Logs und schalten PVE-Benachrichtigungen ab. Ein Installationsverzeichnis, das jemand anders gefüllt hat, bleibt unangetastet
 - **Einrichtung auf der Quelle** -- Das Ablageverzeichnis, in das der Lauf schreibt, wird angelegt (kein Checkmk-Agent nötig), der PBS-Storage wird gesucht, Datasets werden mit der Checkliste aus der Replikation markiert

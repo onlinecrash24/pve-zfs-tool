@@ -284,7 +284,7 @@ The generic template produces this document. Placeholders that make up a whole v
 
 ## Miyagi© (optional)
 
-Miyagi© is a protected name of [sysops](https://sysops.de); the concept and the script are theirs. Thank you. It describes a backup host that is off most of the day: it wakes, pulls the ZFS replicas, has the source back itself up to a Proxmox Backup Server, runs its maintenance and shuts down again. This tool does not ship the script. Under **Miyagi©** it fetches it on the backup host from the upstream repository and does the handwork around it.
+Miyagi© is a protected name of [sysops GmbH](https://sysops.de); the concept and the script are theirs. Thank you. It describes a backup host that is off most of the day: it wakes, pulls the ZFS replicas, has the source back itself up to a Proxmox Backup Server, runs its maintenance and shuts down again. This tool does not ship the script. Under **Miyagi©** it fetches it on the backup host from the upstream repository and does the handwork around it.
 
 - **What the tool sets up:** the script (cloned on the backup host, so that host needs outbound HTTPS to the repository), bashclub-zsync and checkzfs, the SSH trust from the backup host to the source, the per-source config, the wrapper with its cron lines, Wake-on-LAN, and the result directory on the source.
 - **What stays handwork:** the backup user, its token and the datastore on the PBS, the PBS storage entry on the source, and the backup host's key in the PBS's `authorized_keys`. The tool shows the key and can ask the backup host whether it reaches the PBS; it opens no connection to the backup server itself.

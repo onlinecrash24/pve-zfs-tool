@@ -287,7 +287,7 @@ Die generische Vorlage erzeugt dieses Dokument. Platzhalter, die einen ganzen We
 
 ## Miyagi© (optional)
 
-Miyagi© ist eine geschützte Bezeichnung von [sysops](https://sysops.de); Konzept und Skript stammen von sysops. Danke. Gemeint ist ein Backup-Host, der die meiste Zeit aus ist: Er wacht auf, zieht die ZFS-Replikate, lässt die Quelle auf einen Proxmox Backup Server sichern, erledigt die Wartung und fährt wieder herunter. Das Tool liefert das Skript nicht mit. Unter **Miyagi©** holt es das Skript auf dem Backup-Host aus dem Upstream-Repository und übernimmt die Handarbeit drumherum.
+Miyagi© ist eine geschützte Bezeichnung der [sysops GmbH](https://sysops.de); Konzept und Skript stammen von sysops. Danke. Gemeint ist ein Backup-Host, der die meiste Zeit aus ist: Er wacht auf, zieht die ZFS-Replikate, lässt die Quelle auf einen Proxmox Backup Server sichern, erledigt die Wartung und fährt wieder herunter. Das Tool liefert das Skript nicht mit. Unter **Miyagi©** holt es das Skript auf dem Backup-Host aus dem Upstream-Repository und übernimmt die Handarbeit drumherum.
 
 - **Was das Tool einrichtet:** das Skript (auf dem Backup-Host geklont, der dafür ausgehend HTTPS zum Repository braucht), bashclub-zsync und checkzfs, das SSH-Vertrauen vom Backup-Host zur Quelle, die Config je Quelle, den Wrapper mit seinen Cron-Zeilen, Wake-on-LAN und das Ablageverzeichnis auf der Quelle.
 - **Was Handarbeit bleibt:** der Backup-Benutzer, sein Token und der Datastore auf dem PBS, der PBS-Storage-Eintrag auf der Quelle und der Schlüssel des Backup-Hosts in den `authorized_keys` des PBS. Das Tool zeigt den Schlüssel und kann den Backup-Host fragen, ob er den PBS erreicht; es baut selbst keine Verbindung zum Backup-Server auf.

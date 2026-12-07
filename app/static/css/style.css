@@ -711,3 +711,18 @@ pre.output {
 
 /* Hover outline for clickable cards (was an inline onmouseover handler). */
 .card-hover-accent:hover { border-color: var(--accent); }
+
+/* Miyagi(c) credit: text on the left, the way to sysops on the right. */
+.sysops-credit { display: flex; align-items: center; gap: 16px; }
+.sysops-credit p { flex: 1; }
+.sysops-btn {
+    display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+    padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: #fff;
+    color: #1f2328; font-size: 12px; font-weight: 600; text-decoration: none;
+    white-space: nowrap;
+}
+.sysops-btn:hover { border-color: #f08a00; box-shadow: 0 0 0 2px rgba(240, 138, 0, 0.25); }
+.sysops-btn:visited { color: #1f2328; }
+.sysops-btn-logo { height: 20px; width: auto; display: block; }
+@media (max-width: 720px) { .sysops-credit { flex-direction: column; align-items: flex-start; } }
