@@ -132,16 +132,30 @@ def wake(address: str) -> Dict[str, Any]:
     if mac is None:
         return {"success": False, "error": "no MAC known for this host yet "
                 "(it is captured automatically while the host is online)"}
+    return wake_mac(mac, hosts=hosts, skip_address=address)
 
-    sent_local = send_wol_local(mac)
+
+def wake_mac(mac: str, hosts: Optional[List[Dict[str, Any]]] = None,
+             skip_address: Optional[str] = None) -> Dict[str, Any]:
+    """Wake a machine by its MAC: local broadcast + relay via the registered
+    hosts. The machine itself need not be registered -- a backup server that
+    is deliberately kept out of this tool can still be woken on schedule.
+    ``skip_address`` leaves one host out of the relays (the target itself).
+    """
+    norm = parse_mac(mac or "")
+    if norm is None:
+        return {"success": False, "error": "not a MAC address"}
+    hosts = load_hosts() if hosts is None else hosts
+
+    sent_local = send_wol_local(norm)
     relays: List[Dict[str, Any]] = []
     for other in hosts:
-        if other.get("address") == address:
+        if skip_address and other.get("address") == skip_address:
             continue
-        ok = send_wol_via_host(other, mac)
+        ok = send_wol_via_host(other, norm)
         relays.append({"host": other.get("address"), "ok": ok})
 
     any_sent = sent_local or any(rl["ok"] for rl in relays)
-    return {"success": any_sent, "mac": mac, "sent_local": sent_local,
+    return {"success": any_sent, "mac": norm, "sent_local": sent_local,
             "relays": relays,
             "error": "" if any_sent else "no send path succeeded"}

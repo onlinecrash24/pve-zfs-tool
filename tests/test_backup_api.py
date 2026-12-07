@@ -27,6 +27,9 @@ def client(monkeypatch):
     monkeypatch.setattr("app.guest_intent.collect_exceptions",
                         lambda host, cache_ttl=300: {"exceptions": {},
                                                      "readable": True, "error": ""})
+    # Same for the backup cycle of a pull setup: one more SSH call of its own.
+    monkeypatch.setattr("app.backup_cycle.overview",
+                        lambda host, cache_ttl=300: {"readable": False, "config": {}})
     # One matrix collection per host at a time: a task an earlier test left
     # running would otherwise be handed back instead of a fresh one.
     from app import tasks

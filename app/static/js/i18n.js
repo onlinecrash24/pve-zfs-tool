@@ -1132,6 +1132,7 @@ const TRANSLATIONS = {
         ev_auto_snapshot: "Auto-Snapshot Events",
         ev_replication_lag: "Replication lag",
         ev_host_backup_failed: "Host backup failed",
+        ev_backup_cycle: "Backup run failed or missed (Miyagi©)",
         ev_ai_report: "AI Report Generated",
 
         // Metrics
@@ -2548,6 +2549,7 @@ const TRANSLATIONS = {
         ev_auto_snapshot: "Auto-Snapshot-Ereignisse",
         ev_replication_lag: "Replikations-Verzögerung",
         ev_host_backup_failed: "Host-Backup fehlgeschlagen",
+        ev_backup_cycle: "Sicherungslauf fehlgeschlagen oder ausgeblieben (Miyagi©)",
         ev_ai_report: "KI-Bericht erstellt",
 
         // Metrics

@@ -123,3 +123,33 @@ def test_wake_succeeds_via_relay_when_local_fails(monkeypatch):
     r = wol.wake("10.0.0.1")
     assert r["success"] is True
     assert r["sent_local"] is False
+
+
+# --- wake by MAC: the machine itself need not be registered -------------------
+
+def test_wake_mac_relays_through_every_registered_host(monkeypatch):
+    monkeypatch.setattr(wol, "load_hosts", _hosts)
+    monkeypatch.setattr(wol, "send_wol_local", lambda mac: True)
+    relayed = []
+    monkeypatch.setattr(wol, "send_wol_via_host",
+                        lambda hst, mac: relayed.append((hst["address"], mac)) or True)
+    r = wol.wake_mac("3C-EC-EF-12-34-56")
+    assert r["success"] is True and r["mac"] == "3c:ec:ef:12:34:56"
+    assert [a for a, _ in relayed] == ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+    assert {mac for _, mac in relayed} == {"3c:ec:ef:12:34:56"}
+
+
+def test_wake_mac_can_leave_the_target_out_of_the_relays(monkeypatch):
+    monkeypatch.setattr(wol, "send_wol_local", lambda mac: False)
+    relayed = []
+    monkeypatch.setattr(wol, "send_wol_via_host",
+                        lambda hst, mac: relayed.append(hst["address"]) or True)
+    wol.wake_mac("aa:bb:cc:dd:ee:ff", hosts=_hosts(), skip_address="10.0.0.2")
+    assert relayed == ["10.0.0.1", "10.0.0.3"]
+
+
+def test_wake_mac_refuses_what_is_not_a_mac(monkeypatch):
+    monkeypatch.setattr(wol, "send_wol_local", lambda mac: pytest.fail("must not send"))
+    monkeypatch.setattr(wol, "send_wol_via_host", lambda *a: pytest.fail("must not relay"))
+    assert wol.wake_mac("aa:bb; reboot", hosts=_hosts())["success"] is False
+    assert wol.wake_mac("", hosts=_hosts())["success"] is False

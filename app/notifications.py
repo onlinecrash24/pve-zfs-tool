@@ -81,6 +81,7 @@ DEFAULT_CONFIG = {
         "ai_report": True,
         "replication_lag": True,
         "host_backup_failed": True,
+        "backup_cycle": True,
     },
     # Pool fill levels that trigger health_warning. ZFS gets uncomfortable well
     # before it is actually full -- fragmentation rises and the allocator

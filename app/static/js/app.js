@@ -7732,6 +7732,7 @@ async function viewNotifications() {
         ai_report: t("ev_ai_report"),
         replication_lag: t("ev_replication_lag"),
         host_backup_failed: t("ev_host_backup_failed"),
+        backup_cycle: t("ev_backup_cycle"),
     };
 
     const evGrid = h("div", { className: "grid grid-3" });

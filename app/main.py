@@ -682,6 +682,11 @@ def api_remove_host():
             cleared = clear_host_state(addr)
         except Exception as e:
             log.warning("host.remove: monitor-state cleanup failed for %s: %s", addr, e)
+        try:
+            from app.backup_cycle import forget_source
+            forget_source(addr)
+        except Exception as e:
+            log.warning("host.remove: backup-cycle cleanup failed for %s: %s", addr, e)
     audit_log("host.remove", target=addr, host=addr, success=ok,
               details={"monitor_state_cleared": cleared})
     ssh_cache.invalidate_host(addr)
@@ -1351,6 +1356,69 @@ def api_pve_guest_backups():
              (list(get_pve_vms(host) or []) + list(get_pve_cts(host) or []))
              if g.get("vmid")]
     return jsonify(host_backup_states(host, vmids=vmids))
+
+
+# ---------------------------------------------------------------------------
+# API: backup cycle (the run of a pull setup, read from the source)
+# ---------------------------------------------------------------------------
+
+@app.route("/api/backup-cycle", methods=["GET"])
+def api_backup_cycle():
+    """The last run as the source knows it, its verdict and the wake schedule."""
+    from app import backup_cycle
+    host, err, code = _require_host()
+    if err:
+        return err, code
+    fresh = request.args.get("refresh") == "1"
+    return jsonify(backup_cycle.overview(host, cache_ttl=0 if fresh else 300))
+
+
+@app.route("/api/backup-cycle/config", methods=["POST"])
+def api_backup_cycle_config():
+    """Monitoring and the wake schedule for one source."""
+    from app import backup_cycle
+    host, err, code = _require_host()
+    if err:
+        return err, code
+    try:
+        clean = backup_cycle.set_source_config(host["address"], request.json or {})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    audit_log("backup_cycle.config", target=host["address"], host=host["address"],
+              details={"monitor": clean["monitor"], "max_age_hours": clean["max_age_hours"],
+                       "wake": clean["wake"]["enabled"], "time": clean["wake"]["time"],
+                       "backup_host": clean["backup_host"]})
+    backup_cycle.start_scheduler()                # idempotent
+    return jsonify({"success": True, "config": clean})
+
+
+@app.route("/api/backup-cycle/wake", methods=["POST"])
+def api_backup_cycle_wake():
+    """Wake the backup host of a source now, with the configured MAC."""
+    from app import backup_cycle
+    host, err, code = _require_host()
+    if err:
+        return err, code
+    scfg = backup_cycle.get_source_config(host["address"])
+    res = backup_cycle.send_wake(host["address"], scfg, load_hosts())
+    audit_log("backup_cycle.wake", target=host["address"], host=host["address"],
+              success=bool(res.get("success")),
+              details={"mac": res.get("mac"), "sent_local": res.get("sent_local"),
+                       "error": res.get("error", "")})
+    return jsonify(res), (200 if res.get("success") else 400)
+
+
+@app.route("/api/backup-cycle/spool-dir", methods=["POST"])
+def api_backup_cycle_spool_dir():
+    """Create the directory the run leaves its result files in."""
+    from app import backup_cycle
+    host, err, code = _require_host()
+    if err:
+        return err, code
+    res = backup_cycle.ensure_spool_dir(host)
+    audit_log("backup_cycle.spool_dir", target=host["address"], host=host["address"],
+              success=bool(res.get("success")), details={"state": res.get("state")})
+    return jsonify(res), (200 if res.get("success") else 400)
 
 
 @app.route("/api/pve/guest-exceptions", methods=["GET"])
@@ -3009,6 +3077,14 @@ def collect_matrix_task(progress_cb, host):
                 out["backup_error"] = str(e)[:300]
                 out["backup_readable"] = False
             try:
+                # The run of a pull setup, when this source has one. Absent
+                # files simply mean there is none -- the card then stays away.
+                from app import backup_cycle
+                progress_cb("cycle")
+                out["cycle"] = backup_cycle.overview(entry)
+            except Exception as e:
+                log.warning("inventory: backup cycle read failed for %s: %s", host, e)
+            try:
                 # Declared exceptions last, so a guest carries both its facts
                 # and the decision made about them.
                 from app.guest_intent import collect_exceptions
@@ -3618,6 +3694,11 @@ try:
     start_host_backup_scheduler()
 except Exception:
     log.exception("Failed to start host backup scheduler")
+try:
+    from app.backup_cycle import start_scheduler as start_backup_cycle_scheduler
+    start_backup_cycle_scheduler()
+except Exception:
+    log.exception("Failed to start backup cycle scheduler")
 
 if __name__ == "__main__":
     app.run(debug=False, host="0.0.0.0")
