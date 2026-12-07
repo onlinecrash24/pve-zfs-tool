@@ -133,8 +133,8 @@ Stated here rather than discovered later:
   contacted by this tool: whether the backup host reaches it is asked of the
   backup host.
 - **The Miyagi© script is upstream's, at upstream's head.** It is cloned
-  from the repository named in `MIYAGI_REPO_URL` (default: sysops' v3
-  repository) and runs as root on the backup host; it is not pinned to a
+  from the repository named in `MIYAGI_REPO_URL` (default: bashclub's
+  repository on GitHub) and runs as root on the backup host; it is not pinned to a
   commit. The installed commit is shown, an update lists the incoming commits
   before it is applied and is undone if the new script does not parse -- but
   what the script does is upstream's decision, not this tool's.

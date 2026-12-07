@@ -327,7 +327,7 @@ Exposed metrics include: `pvezfs_host_reachable`, `pvezfs_pool_capacity_percent`
 | `METRICS_RETENTION_DAYS` | `90` | How long pool + disk (SMART) samples are kept before auto-cleanup; `<=0` keeps forever |
 | `AUDIT_RETENTION_DAYS` | `365` | How long audit-log entries are kept; `<=0` keeps forever |
 | `PROMETHEUS_TOKEN` | _(unset)_ | Opt-in bearer token for `/metrics` endpoint. If unset, the Prometheus exporter is disabled |
-| `MIYAGI_REPO_URL` | `https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git` | Repository the Miyagi© script is cloned from on the backup host. Only a plain `https://` URL is accepted; anything else falls back to the default |
+| `MIYAGI_REPO_URL` | `https://github.com/bashclub/miyagi-backup.git` | Repository the Miyagi© script is cloned from on the backup host. Only a plain `https://` URL is accepted; anything else falls back to the default |
 
 ### Persistent Volumes
 

@@ -116,6 +116,25 @@ def test_defaults_fill_what_the_script_requires():
     assert "SHUTDOWN" not in clean                         # belongs to the schedule
 
 
+def test_the_config_also_satisfies_the_published_script():
+    # bashclub/miyagi-backup lists these as required and aborts when one is
+    # empty: ZFSROOT, ZFSSECOND and DDNS_GATEWAY even without DYNROUTE.
+    clean = mi.validate_values(GOOD)
+    for key in ("ZFSROOT", "ZFSSECOND", "DDNS_GATEWAY", "PBS_NAMESPACE"):
+        assert clean[key] == "none", key
+    with pytest.raises(ValueError, match="DDNS"):
+        mi.validate_values(dict(GOOD, DYNROUTE="yes", DDNS_GATEWAY="none", DDNS_SERVER="1.1.1.1"))
+
+
+def test_a_key_the_form_does_not_send_keeps_its_value(host_fs):
+    host_fs["files"]["/etc/miyagi-backup/192.168.168.21.conf"] = (
+        "ZFSROOT='rpool/data'\nZFSSECOND='rpool-hdd/data'\nMAINTDAY='3'\n")
+    mi.write_config(BACKUP, "192.168.168.21", dict(GOOD))
+    text = _written(host_fs["cmds"][-1])
+    assert "ZFSROOT='rpool/data'" in text and "ZFSSECOND='rpool-hdd/data'" in text
+    assert "MAINTDAY='3'" in text
+
+
 def test_replication_only_gets_a_placeholder_pbs_host():
     clean = mi.validate_values({"SOURCEHOST": "10.0.0.21", "ZFSTRGT": "rpool/repl/a",
                                 "BACKUPSERVER": "no"})
@@ -186,7 +205,9 @@ def test_rewriting_keeps_comments_unknown_keys_and_the_secret():
     assert not any(ln.startswith("#FLEECING_STORAGE") for ln in lines)
     assert any(ln.startswith("#VZDUMP_BWLIMIT=") for ln in lines)   # still only a template
     assert lines[0] == "#Edit all Variables for best Experience"
-    assert len(lines) == len(EXAMPLE.splitlines())               # nothing added, nothing lost
+    # nothing lost; added are only the three keys the published script wants
+    assert len(lines) == len(EXAMPLE.splitlines()) + 3
+    assert lines[-3:] == ["ZFSROOT='none'", "ZFSSECOND='none'", "PBS_NAMESPACE='none'"]
     assert "SHUTDOWN='no'                # System nach Ausführung herunterfahren?" in lines
     again = mi.parse_config(text)
     assert again["values"]["SOURCEHOST"] == "192.168.168.21" and again["secret_set"] is True

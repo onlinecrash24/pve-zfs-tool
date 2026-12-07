@@ -37,7 +37,10 @@ from app.tasks import start_or_join
 
 log = logging.getLogger(__name__)
 
-REPO_URL_DEFAULT = "https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git"
+# bashclub's published repository. A newer line of the script (v3, with a
+# result line per guest and a maintenance status) lives elsewhere and can be
+# chosen with MIYAGI_REPO_URL; the config written here satisfies both.
+REPO_URL_DEFAULT = "https://github.com/bashclub/miyagi-backup.git"
 REPO_BRANCH = "main"
 INSTALL_DIR = "/opt/miyagi-backup"
 SCRIPT = INSTALL_DIR + "/miyagi-backup.sh"
@@ -98,6 +101,8 @@ _STORE = re.compile(r"[A-Za-z][A-Za-z0-9._\-]{0,99}")
 _IDS = re.compile(r"\d{1,9}(?:,\d{1,9})*")
 _BWLIMIT = re.compile(r"[1-9]\d{0,8}")
 _IONICE = re.compile(r"[0-8]")
+_DS_OR_NONE = re.compile(r"none|[A-Za-z0-9][A-Za-z0-9._:\-]*(?:/[A-Za-z0-9][A-Za-z0-9._:\-]*)*")
+_NAMESPACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_\-]*(?:/[A-Za-z0-9_][A-Za-z0-9_\-]*)*")
 
 # key -> (validator, default, may be empty). Order is the order new files get.
 FIELDS = {
@@ -110,6 +115,10 @@ FIELDS = {
     "SOURCEPORT": (_PORT, "22", False),
     "SOURCEHOST": (_ADDR, "", False),
     "SOURCEUSER": (_USER, "root", False),
+    # Required (non-empty) by the published script, used by neither line of
+    # it any more: what is replicated is decided by the ZFS tag.
+    "ZFSROOT": (_DS_OR_NONE, "none", False),
+    "ZFSSECOND": (_DS_OR_NONE, "none", False),
     "ZFSTRGT": (_DATASET, "", False),
     "ZSYNC": (_YN, "yes", False),
     "ZPUSHTAG": (_TAG, "bashclub:zsync", False),
@@ -124,6 +133,7 @@ FIELDS = {
     "PBSUSER": (_USER, "root", False),
     "BACKUPSTORE": (_STORE, "backup", False),
     "BACKUPSTOREPBS": (_STORE, "backup", False),
+    "PBS_NAMESPACE": (_NAMESPACE, "none", False),
     "BACKUPEXCLUDE": (_IDS, "99999", False),
     "REPLEXCLUDE": (_IDS, "99999", False),
     "FLEECING_STORAGE": (_STORE, "", True),
@@ -222,6 +232,9 @@ def validate_values(values: Dict[str, Any], keys=FORM_KEYS) -> Dict[str, str]:
         # The script lists PBSHOST among its required variables even for a
         # run that never contacts a backup server.
         values["PBSHOST"] = "none"
+    if "DDNS_GATEWAY" in keys and values.get("DYNROUTE", "no") != "yes" and not values.get("DDNS_GATEWAY"):
+        # The published script requires a DDNS_GATEWAY even without DYNROUTE.
+        values["DDNS_GATEWAY"] = "none"
     for key in keys:
         validator, default, may_be_empty = FIELDS[key]
         raw = values.get(key, default)
@@ -239,7 +252,8 @@ def validate_values(values: Dict[str, Any], keys=FORM_KEYS) -> Dict[str, str]:
     for key in ("SOURCEPORT", "PBSPORT"):
         if key in clean and not 1 <= int(clean[key]) <= 65535:
             raise ValueError(f"{key} has an invalid value")
-    if clean.get("DYNROUTE") == "yes" and not (clean.get("DDNS_GATEWAY") and clean.get("DDNS_SERVER")):
+    if clean.get("DYNROUTE") == "yes" and (clean.get("DDNS_GATEWAY") in ("", "none")
+                                           or not clean.get("DDNS_SERVER")):
         raise ValueError("DYNROUTE needs DDNS_GATEWAY and DDNS_SERVER")
     if clean.get("ZSYNC") == "no" and clean.get("BACKUPSERVER") == "no":
         raise ValueError("ZSYNC and BACKUPSERVER are both off: the run would do nothing")
@@ -355,9 +369,14 @@ def write_config(host: Dict[str, Any], source_address: str,
     path = config_path_for(source_address)
     values = dict(values or {})
     values["SOURCEHOST"] = source_address.strip()
-    clean = validate_values(values)
+    validate_values(values)          # refuse bad input before the host is touched at all
     raw = _read_raw(host, path)
     existing = parse_config(raw or "")
+    # A key the caller did not send keeps what the file has, rather than
+    # falling back to the default.
+    for key, val in existing["values"].items():
+        values.setdefault(key, val)
+    clean = validate_values(values)
     clean["SHUTDOWN"] = existing["values"].get("SHUTDOWN") if \
         _YN.fullmatch(existing["values"].get("SHUTDOWN") or "") else "no"
     text = serialize_config(clean, existing if raw is not None else None)

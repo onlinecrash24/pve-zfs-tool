@@ -330,7 +330,7 @@ Exportierte Metriken u. a.: `pvezfs_host_reachable`, `pvezfs_pool_capacity_perce
 | `METRICS_RETENTION_DAYS` | `90` | Wie lange Pool- + Disk-(SMART-)Messwerte aufbewahrt werden, bevor aufgeräumt wird; `<=0` behält für immer |
 | `AUDIT_RETENTION_DAYS` | `365` | Wie lange Audit-Log-Einträge aufbewahrt werden; `<=0` behält für immer |
 | `PROMETHEUS_TOKEN` | _(nicht gesetzt)_ | Opt-in Bearer-Token für `/metrics`. Wenn nicht gesetzt, ist der Prometheus-Exporter deaktiviert |
-| `MIYAGI_REPO_URL` | `https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git` | Repository, aus dem das Miyagi©-Skript auf dem Backup-Host geklont wird. Akzeptiert wird nur eine schlichte `https://`-URL; alles andere fällt auf die Vorgabe zurück |
+| `MIYAGI_REPO_URL` | `https://github.com/bashclub/miyagi-backup.git` | Repository, aus dem das Miyagi©-Skript auf dem Backup-Host geklont wird. Akzeptiert wird nur eine schlichte `https://`-URL; alles andere fällt auf die Vorgabe zurück |
 
 ### Persistente Volumes
 

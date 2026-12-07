@@ -46,7 +46,7 @@ def cmds(monkeypatch):
 
 def test_the_default_repository_is_the_one_named_by_the_user(monkeypatch):
     monkeypatch.delenv("MIYAGI_REPO_URL", raising=False)
-    assert mi.repo_url() == "https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git"
+    assert mi.repo_url() == "https://github.com/bashclub/miyagi-backup.git"
 
 
 @pytest.mark.parametrize("url,ok", [
@@ -135,7 +135,7 @@ def test_odd_hook_names_are_refused_before_any_command(cmds, stage, name):
 STATUS = """@@HOSTNAME miyagi
 @@SCRIPT yes
 @@COMMIT a0decad 2026-11-22T18:04:11+01:00
-@@REMOTE https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git
+@@REMOTE https://github.com/bashclub/miyagi-backup.git
 @@BIN git
 @@BIN bashclub-zsync
 @@BIN checkzfs

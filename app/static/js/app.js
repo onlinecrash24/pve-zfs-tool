@@ -4491,11 +4491,14 @@ const SYSOPS_LOGO = "/static/img/sysops-logo.png";
 // The credit line with a button to sysops on the right. The logo is sysops'
 // own file; where it is not present the button simply shows the name.
 function _miyagiCredit() {
-    const logo = h("img", { src: SYSOPS_LOGO, alt: "", className: "sysops-btn-logo" });
+    const logo = h("img", { src: SYSOPS_LOGO, alt: "sysops", className: "sysops-btn-logo" });
+    const name = h("span", {}, "sysops.de");
     logo.addEventListener("error", () => logo.remove());
+    logo.addEventListener("load", () => name.remove());     // the logo is the name
     const btn = h("a", { className: "sysops-btn", href: MIYAGI_URL, target: "_blank",
-                         rel: "noopener noreferrer", title: t("miy_sysops_btn") },
-        [logo, h("span", {}, "sysops.de")]);
+                         rel: "noopener noreferrer", title: t("miy_sysops_btn"),
+                         "aria-label": t("miy_sysops_btn") },
+        [logo, name]);
     return h("div", { className: "sysops-credit" }, [
         h("p", { className: "muted", style: "margin:0;font-size:13px" }, t("miy_credit")),
         btn,
@@ -4615,7 +4618,7 @@ const MIYAGI_FORM = [
     ["miy_grp_repl", [["ZSYNC", "yn"], ["ZFSTRGT", "text"], ["ZPUSHTAG", "text"], ["ZPUSHLABEL", "text"],
                       ["ZPUSHKEEP", "num"], ["ZPUSHMINKEEP", "num"], ["ZPUSHFILTER", "text"], ["REPLEXCLUDE", "text"]]],
     ["miy_grp_backup", [["BACKUPSERVER", "yn"], ["PBSHOST", "text"], ["PBSPORT", "num"], ["PBSUSER", "text"],
-                        ["BACKUPSTORE", "text"], ["BACKUPSTOREPBS", "text"], ["MAINTDAY", "day"],
+                        ["BACKUPSTORE", "text"], ["BACKUPSTOREPBS", "text"], ["PBS_NAMESPACE", "text"], ["MAINTDAY", "day"],
                         ["BACKUPEXCLUDE", "text"], ["FLEECING_STORAGE", "text"], ["VZDUMP_BWLIMIT", "num"],
                         ["VZDUMP_IONICE", "num"]]],
     ["miy_grp_system", [["SOURCEPORT", "num"], ["SOURCEUSER", "text"], ["UPDATES", "yn"], ["REBOOT", "yn"],
@@ -4926,6 +4929,7 @@ async function viewMiyagi() {
                 });
                 cc.appendChild(grid);
             });
+            cc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:10px 0 0 0" }, t("miy_version_note")));
             if (cfg && cfg.secret_set) cc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:10px 0 0 0" }, t("miy_secret_kept")));
             if (cfg && (cfg.extra || []).length) {
                 cc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:6px 0 0 0" }, t("miy_extra_kept", cfg.extra.join(", "))));
