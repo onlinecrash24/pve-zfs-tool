@@ -472,6 +472,183 @@ def _read_jobs(host: Dict[str, Any], cache_ttl: int):
     return parse_backup_jobs(jr.get("stdout", "")), True
 
 
+# ---------------------------------------------------------------------------
+# Evidence from the node's own task log
+# ---------------------------------------------------------------------------
+#
+# A backup storage that is switched off between runs cannot be listed. That is
+# the normal state of a pull setup where the backup server only wakes for its
+# run and the PBS storage stays disabled on the source in between (the Miyagi
+# workflow): every guest would read "unknown" for ever. The node itself still
+# knows what happened -- each vzdump run is a task with a log, kept by PVE
+# whether or not the storage is reachable now. Reading that answers "did a
+# backup of this guest finish, and when" without talking to the backup server.
+#
+# What it cannot answer: whether the backup still exists (pruned since?) and
+# whether it verified. So a state taken from here carries ``source: "tasklog"``
+# and never claims a verification.
+
+# Why a storage could not be listed, when that is its configured or expected
+# condition rather than a failed call.
+OFFLINE_REASONS = ("disabled", "inactive")
+TASKLOG_MAX_TASKS = 10
+TASKLOG_LIST_LIMIT = 50
+
+# UPID:<node>:<pid>:<pstart>:<starttime>:<type>:<id>:<user>:  -- from the host,
+# then put on a command line, so the shape is checked before it is quoted.
+_UPID_RE = re.compile(r"UPID:[A-Za-z0-9._\-]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+"
+                      r":vzdump:[A-Za-z0-9._\-]*:[A-Za-z0-9._\-@!]+:")
+_TASK_MARK = "@@PVEZFS-TASK "
+_VZ_JOB_RE = re.compile(r"starting new backup job:\s*vzdump\b(.*)$")
+_VZ_STORAGE_RE = re.compile(r"--storage[ =]+'?([A-Za-z0-9][A-Za-z0-9._\-]*)'?")
+_VZ_OK_RE = re.compile(r"Finished Backup of VM (\d+) \(")
+_VZ_FAIL_RE = re.compile(r"Backup of VM (\d+) failed")
+
+
+def parse_task_list(text: str) -> List[Dict[str, Any]]:
+    """``pvesh get /nodes/<n>/tasks --typefilter vzdump`` to finished tasks,
+    newest first. A running task (no endtime) proves nothing yet."""
+    out = []
+    for row in _load_json_list(text):
+        upid = str(row.get("upid") or "").strip()
+        if str(row.get("type") or "") != "vzdump" or not _UPID_RE.fullmatch(upid):
+            continue
+        end = _as_int(row.get("endtime"))
+        if end <= 0:
+            continue
+        out.append({"upid": upid, "starttime": _as_int(row.get("starttime")),
+                    "endtime": end, "status": str(row.get("status") or "")})
+    out.sort(key=lambda t: -t["endtime"])
+    return out
+
+
+def parse_vzdump_log(lines: List[str]) -> Dict[str, Any]:
+    """One vzdump task log to its target storage and the outcome per guest.
+
+    ``guests`` maps vmid to True (finished) or False (failed); the last line
+    about a guest wins. ``storage`` is None when the job line names none --
+    such a run cannot be attributed to a storage and is not used.
+    """
+    storage = None
+    guests: Dict[str, bool] = {}
+    for line in lines:
+        if storage is None:
+            job = _VZ_JOB_RE.search(line)
+            if job:
+                m = _VZ_STORAGE_RE.search(job.group(1))
+                if m:
+                    storage = m.group(1)
+        m = _VZ_OK_RE.search(line)
+        if m:
+            guests[m.group(1)] = True
+            continue
+        m = _VZ_FAIL_RE.search(line)
+        if m:
+            guests[m.group(1)] = False
+    return {"storage": storage, "guests": guests}
+
+
+def parse_task_logs(stdout: str) -> Dict[str, List[str]]:
+    """The marker-separated output of the log loop to ``{upid: [lines]}``."""
+    out: Dict[str, List[str]] = {}
+    for chunk in (stdout or "").split(_TASK_MARK)[1:]:
+        head, _, body = chunk.partition("\n")
+        upid = head.strip()
+        if not _UPID_RE.fullmatch(upid):
+            continue
+        out[upid] = [str(r.get("t") or "") for r in _load_json_list(body)]
+    return out
+
+
+def collect_task_backups(host: Dict[str, Any], node: str, storages: List[str],
+                         since_ts: float, cache_ttl: int = 300) -> Dict[str, Any]:
+    """Newest vzdump outcome per guest, for runs that targeted ``storages``.
+
+    Two round trips: the task list, then the logs of the newest few finished
+    tasks in one loop. ``known`` is False when the list could not be read --
+    the caller then has no evidence, which is not the same as none existing.
+    """
+    out: Dict[str, Any] = {"known": False, "evidence": {}}
+    wanted = set(storages or [])
+    if not node or not wanted:
+        return out
+    tr = run_command(
+        host,
+        f"pvesh get /nodes/{shlex.quote(node)}/tasks --typefilter vzdump "
+        f"--limit {TASKLOG_LIST_LIMIT} --output-format=json",
+        timeout=60, cache_ttl=cache_ttl)
+    if not tr.get("success"):
+        return out
+    out["known"] = True
+    tasks = [t for t in parse_task_list(tr.get("stdout", ""))
+             if t["endtime"] >= since_ts][:TASKLOG_MAX_TASKS]
+    if not tasks:
+        return out
+    upids = " ".join(shlex.quote(t["upid"]) for t in tasks)
+    lr = run_command(
+        host,
+        f"for u in {upids}; do echo {shlex.quote(_TASK_MARK.strip())} \"$u\"; "
+        f"pvesh get /nodes/{shlex.quote(node)}/tasks/\"$u\"/log --limit 20000 "
+        f"--output-format=json 2>/dev/null; echo; done",
+        timeout=120, cache_ttl=cache_ttl)
+    logs = parse_task_logs(lr.get("stdout", ""))
+    for t in tasks:                              # newest first: first hit wins
+        parsed = parse_vzdump_log(logs.get(t["upid"]) or [])
+        if parsed["storage"] not in wanted:
+            continue
+        for vmid, ok in parsed["guests"].items():
+            out["evidence"].setdefault(vmid, {
+                "ts": t["endtime"], "ok": ok, "storage": parsed["storage"],
+                "upid": t["upid"]})
+    return out
+
+
+def apply_task_evidence(states: Dict[str, Dict[str, Any]],
+                        evidence: Dict[str, Dict[str, Any]],
+                        now: Optional[float] = None,
+                        warn_hours: float = BACKUP_WARN_HOURS,
+                        crit_hours: float = BACKUP_CRIT_HOURS) -> Dict[str, Dict[str, Any]]:
+    """Let the task log speak for guests whose storage could not be listed.
+
+    The newer fact wins: a volume seen on a readable storage that is at least
+    as new as the task stays the verdict. A failed run only replaces a verdict
+    that was not green -- a backup that failed on the switched-off storage does
+    not undo a good one somewhere else.
+    """
+    now = time.time() if now is None else now
+    for vmid, ev in (evidence or {}).items():
+        cur = states.get(vmid) or {}
+        judged = cur.get("state") not in (None, STATE_UNKNOWN)
+        if judged and (cur.get("newest") or 0) >= ev["ts"]:
+            continue
+        if not ev["ok"] and cur.get("state") == STATE_OK:
+            continue
+        age = max(0.0, now - ev["ts"])
+        base = {
+            "count": cur.get("count", 0),
+            "age_seconds": int(age),
+            "newest": ev["ts"],
+            "newest_volid": "",
+            "storages": sorted(set(list(cur.get("storages") or []) + [ev["storage"]])),
+            "types": list(cur.get("types") or []),
+            "protected": cur.get("protected", 0),
+            # A run that included the guest is coverage, whoever started it --
+            # a pull setup has no job in jobs.cfg at all.
+            "covered": True,
+            "covered_by": list(cur.get("covered_by") or []) or ["tasklog"],
+            "source": "tasklog",
+        }
+        if not ev["ok"]:
+            states[vmid] = {**base, "state": STATE_BAD, "reason": "tasklog_failed"}
+        elif age > crit_hours * 3600:
+            states[vmid] = {**base, "state": STATE_BAD, "reason": "stale_crit"}
+        elif age > warn_hours * 3600:
+            states[vmid] = {**base, "state": STATE_WARN, "reason": "stale_warn"}
+        else:
+            states[vmid] = {**base, "state": STATE_OK, "reason": "tasklog_ok"}
+    return states
+
+
 def host_backup_states(host: Dict[str, Any], vmids: Optional[List[str]] = None,
                        cache_ttl: int = 300) -> Dict[str, Any]:
     """Everything the UI needs for one host: per-VMID state plus what failed."""
@@ -481,8 +658,29 @@ def host_backup_states(host: Dict[str, Any], vmids: Optional[List[str]] = None,
     states = guest_backup_states(
         bmap, vmids=vmids, warn_hours=warn_h, crit_hours=crit_h,
         covered_known=data["jobs_known"], unknown=not data["readable"])
+
+    # Storages that are off on purpose: ask the node's task log instead. Only
+    # then -- a storage that answered is the better witness and costs nothing
+    # extra, and a storage that failed for another reason stays "unknown".
+    offline = [u["storage"] for u in data["unreadable"]
+               if u.get("error") in OFFLINE_REASONS]
+    tasklog = {"used": False, "known": False, "storages": offline}
+    if offline and data["node"]:
+        try:
+            ev = collect_task_backups(host, data["node"], offline,
+                                      since_ts=time.time() - crit_h * 3600,
+                                      cache_ttl=cache_ttl)
+            tasklog["known"] = ev["known"]
+            if ev["evidence"]:
+                apply_task_evidence(states, ev["evidence"],
+                                    warn_hours=warn_h, crit_hours=crit_h)
+                tasklog["used"] = True
+        except Exception as e:                    # evidence is a bonus, never a failure
+            log.warning("backups: task log read failed for %s: %s",
+                        host.get("address"), e)
     return {
         "states": states,
+        "tasklog": tasklog,
         "node": data["node"],
         "storages": data["storages"],
         "unreadable": data["unreadable"],

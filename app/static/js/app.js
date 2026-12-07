@@ -2680,6 +2680,9 @@ function _backupBadge(entry) {
     if (entry.age_seconds != null) parts.push(t("bk_age", _formatAge(entry.age_seconds)));
     if (entry.count > 1) parts.push(t("bk_count", String(entry.count)));
     if ((entry.storages || []).length) parts.push(entry.storages.join(", "));
+    // Read from the node's task log because the storage is switched off: say
+    // so, since nobody looked into the backup server for this verdict.
+    if (entry.source === "tasklog") parts.push(t("bk_source_tasklog"));
     return h("span", {
         className: "badge " + m.cls,
         title: parts.join(" · "),
@@ -2700,7 +2703,7 @@ function _backupUnreadableNote(bk) {
         style: "padding-top:10px;padding-bottom:0;font-size:12px;color:var(--text-secondary)",
     }, [
         h("span", { className: "badge badge-stopped", style: "margin-right:6px" }, "?"),
-        h("span", {}, t("bk_unreadable_note")),
+        h("span", {}, t((bk.tasklog || {}).used ? "bk_tasklog_note" : "bk_unreadable_note")),
         lines.length
             ? h("div", { style: "font-family:monospace;font-size:11px;margin-top:4px" },
                 lines.join(" · "))
@@ -6353,6 +6356,7 @@ async function viewInventory() {
     card.appendChild(h("div", { className: "card-header" }, t("inv_matrix")));
     const invBkNote = _backupUnreadableNote({
         unreadable: m.backup_unreadable, readable: m.backup_readable,
+        tasklog: m.backup_tasklog,
         error: m.backup_error,
     });
     if (invBkNote) card.appendChild(invBkNote);

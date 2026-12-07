@@ -436,7 +436,7 @@ def test_every_reason_has_a_label_in_both_languages():
 
     reasons = {"ok", "none", "stale_warn", "stale_crit", "verify_failed",
                "verify_pending", "no_job", "no_timestamp", "unreadable",
-               "unknown"}
+               "unknown", "tasklog_ok", "tasklog_failed"}
     # Everything backup_state / guest_backup_states can put in "reason".
     src_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "app", "backups.py")

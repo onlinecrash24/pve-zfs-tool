@@ -2998,6 +2998,7 @@ def collect_matrix_task(progress_cb, host):
                 res = host_backup_states(entry, vmids=vmids)
                 merge_backups(out, res["states"], source_host=host)
                 out["backup_unreadable"] = res["unreadable"]
+                out["backup_tasklog"] = res.get("tasklog") or {}
                 out["backup_readable"] = res["readable"]
                 out["backup_error"] = res["error"]
                 out["backup_warn_hours"] = res["warn_hours"]
