@@ -99,7 +99,7 @@ it looks alarming and is the design.
   server-side sessions, HSTS and a CSP without inline script -- were fixed
   in v0.9.943.
 
-## Known and accepted, as of v0.9.943
+## Known and accepted, as of v0.9.947
 
 Stated here rather than discovered later:
 
@@ -124,6 +124,25 @@ Stated here rather than discovered later:
   were not protected at all -- that was true of this tool's code and wrong
   about the deployed system. The stream still reaches a kernel-level parser
   on the target; that part is inherent to ZFS replication.
+- **Setting up Miyagi© puts root SSH on the backup host into this tool.**
+  The point of that workflow is a backup server the production side cannot
+  reach. Registering it here for the setup means whoever holds this tool
+  holds the backup host too. Monitoring and waking do not need it -- they
+  read from the source and send a magic packet -- so the host can be removed
+  again once it is set up. The Proxmox Backup Server itself is never
+  contacted by this tool: whether the backup host reaches it is asked of the
+  backup host.
+- **The Miyagi© script is upstream's, at upstream's head.** It is cloned
+  from the repository named in `MIYAGI_REPO_URL` (default: sysops' v3
+  repository) and runs as root on the backup host; it is not pinned to a
+  commit. The installed commit is shown, an update lists the incoming commits
+  before it is applied and is undone if the new script does not parse -- but
+  what the script does is upstream's decision, not this tool's.
+- **The Miyagi© config is an executable file.** The script `source`s it as
+  root. Every value this tool writes is checked against a closed character
+  set and written as a single-quoted literal, and the file must pass
+  `bash -n` before it replaces the old one. A line somebody wrote by hand
+  stays as it is and runs as it is.
 - **The HTTP API is internal.** It follows the UI and is neither documented nor
   stable; treat it as an implementation detail rather than an interface.
 - **The account brake can be used to lock you out.** Twenty failed logins

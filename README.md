@@ -282,6 +282,17 @@ The generic template produces this document. Placeholders that make up a whole v
 }
 ```
 
+## Miyagi© (optional)
+
+Miyagi© is a protected name of [sysops](https://sysops.de); the concept and the script are theirs. Thank you. It describes a backup host that is off most of the day: it wakes, pulls the ZFS replicas, has the source back itself up to a Proxmox Backup Server, runs its maintenance and shuts down again. This tool does not ship the script. Under **Miyagi©** it fetches it on the backup host from the upstream repository and does the handwork around it.
+
+- **What the tool sets up:** the script (cloned on the backup host, so that host needs outbound HTTPS to the repository), bashclub-zsync and checkzfs, the SSH trust from the backup host to the source, the per-source config, the wrapper with its cron lines, Wake-on-LAN, and the result directory on the source.
+- **What stays handwork:** the backup user, its token and the datastore on the PBS, the PBS storage entry on the source, and the backup host's key in the PBS's `authorized_keys`. The tool shows the key and can ask the backup host whether it reaches the PBS; it opens no connection to the backup server itself.
+- **What it reads, and from where:** the last run from the source, in `/var/lib/check_mk_agent/spool/`, where the script leaves its result files. The tool reads them in Checkmk's place — no Checkmk server or agent is needed, only the directory, which the setup creates.
+- **What it reports:** a run that failed, a run that did not happen in time, a backup host that was woken and never reported, and the recovery. Switch the *Backup run* event on or off under Notifications.
+
+The backup host has to be registered here for the setup, which gives this tool root SSH on it (see [SECURITY.md](SECURITY.md)). Monitoring and waking work without that: a MAC address is enough.
+
 ## Prometheus Integration (optional)
 
 Set the `PROMETHEUS_TOKEN` environment variable to enable the `/metrics` endpoint (it stays `404` otherwise). Example Prometheus scrape config:
@@ -316,6 +327,7 @@ Exposed metrics include: `pvezfs_host_reachable`, `pvezfs_pool_capacity_percent`
 | `METRICS_RETENTION_DAYS` | `90` | How long pool + disk (SMART) samples are kept before auto-cleanup; `<=0` keeps forever |
 | `AUDIT_RETENTION_DAYS` | `365` | How long audit-log entries are kept; `<=0` keeps forever |
 | `PROMETHEUS_TOKEN` | _(unset)_ | Opt-in bearer token for `/metrics` endpoint. If unset, the Prometheus exporter is disabled |
+| `MIYAGI_REPO_URL` | `https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git` | Repository the Miyagi© script is cloned from on the backup host. Only a plain `https://` URL is accepted; anything else falls back to the default |
 
 ### Persistent Volumes
 
@@ -358,6 +370,9 @@ pve-zfs-tool/
     ├── notifications.py     # Telegram, Gotify, Matrix & Email notifications
     ├── replication.py       # bashclub-zsync integration (install, config, cron, checkzfs)
     ├── replication_monitor.py # Replication lag detection + status (sampler hook)
+    ├── miyagi.py            # Miyagi(c) by sysops: setup, config, schedule, run on the backup host
+    ├── backup_cycle.py      # The last run read from the source, monitoring, wake schedule
+    ├── backups.py           # Backup state per guest (storages, node task log)
     ├── dr.py                # Disaster recovery (replica discovery, reverse sync, config restore + package reinstall)
     ├── tasks.py             # In-memory async task registry (long-running ops)
     ├── templates/

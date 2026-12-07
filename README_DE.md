@@ -285,6 +285,17 @@ Die generische Vorlage erzeugt dieses Dokument. Platzhalter, die einen ganzen We
 }
 ```
 
+## Miyagi© (optional)
+
+Miyagi© ist eine geschützte Bezeichnung von [sysops](https://sysops.de); Konzept und Skript stammen von sysops. Danke. Gemeint ist ein Backup-Host, der die meiste Zeit aus ist: Er wacht auf, zieht die ZFS-Replikate, lässt die Quelle auf einen Proxmox Backup Server sichern, erledigt die Wartung und fährt wieder herunter. Das Tool liefert das Skript nicht mit. Unter **Miyagi©** holt es das Skript auf dem Backup-Host aus dem Upstream-Repository und übernimmt die Handarbeit drumherum.
+
+- **Was das Tool einrichtet:** das Skript (auf dem Backup-Host geklont, der dafür ausgehend HTTPS zum Repository braucht), bashclub-zsync und checkzfs, das SSH-Vertrauen vom Backup-Host zur Quelle, die Config je Quelle, den Wrapper mit seinen Cron-Zeilen, Wake-on-LAN und das Ablageverzeichnis auf der Quelle.
+- **Was Handarbeit bleibt:** der Backup-Benutzer, sein Token und der Datastore auf dem PBS, der PBS-Storage-Eintrag auf der Quelle und der Schlüssel des Backup-Hosts in den `authorized_keys` des PBS. Das Tool zeigt den Schlüssel und kann den Backup-Host fragen, ob er den PBS erreicht; es baut selbst keine Verbindung zum Backup-Server auf.
+- **Was es liest und woher:** den letzten Lauf von der Quelle, aus `/var/lib/check_mk_agent/spool/`, wo das Skript seine Statusdateien ablegt. Das Tool liest sie an Checkmks Stelle — es braucht weder Checkmk-Server noch -Agent, nur das Verzeichnis, das die Einrichtung anlegt.
+- **Was es meldet:** einen fehlgeschlagenen Lauf, einen Lauf, der nicht rechtzeitig kam, einen Backup-Host, der geweckt wurde und nichts meldete, und die Entwarnung. Das Ereignis *Sicherungslauf* lässt sich unter Benachrichtigungen ein- und ausschalten.
+
+Für die Einrichtung muss der Backup-Host hier eingetragen sein; das Tool hält dann root-SSH auf ihm (siehe [SECURITY.md](SECURITY.md)). Überwachen und Wecken gehen auch ohne: Eine MAC-Adresse genügt.
+
 ## Prometheus-Integration (optional)
 
 Die Umgebungsvariable `PROMETHEUS_TOKEN` setzen, um den `/metrics`-Endpoint zu aktivieren (ansonsten `404`). Beispiel Prometheus-Scrape-Config:
@@ -319,6 +330,7 @@ Exportierte Metriken u. a.: `pvezfs_host_reachable`, `pvezfs_pool_capacity_perce
 | `METRICS_RETENTION_DAYS` | `90` | Wie lange Pool- + Disk-(SMART-)Messwerte aufbewahrt werden, bevor aufgeräumt wird; `<=0` behält für immer |
 | `AUDIT_RETENTION_DAYS` | `365` | Wie lange Audit-Log-Einträge aufbewahrt werden; `<=0` behält für immer |
 | `PROMETHEUS_TOKEN` | _(nicht gesetzt)_ | Opt-in Bearer-Token für `/metrics`. Wenn nicht gesetzt, ist der Prometheus-Exporter deaktiviert |
+| `MIYAGI_REPO_URL` | `https://gitea.perlbach24.de/scripte/miyagi-backup-v3.git` | Repository, aus dem das Miyagi©-Skript auf dem Backup-Host geklont wird. Akzeptiert wird nur eine schlichte `https://`-URL; alles andere fällt auf die Vorgabe zurück |
 
 ### Persistente Volumes
 
@@ -361,6 +373,9 @@ pve-zfs-tool/
     ├── notifications.py     # Telegram, Gotify, Matrix & Email Notifications
     ├── replication.py       # bashclub-zsync-Integration (Install, Config, Cron, checkzfs)
     ├── replication_monitor.py # Replikations-Lag-Erkennung + Status (Sampler-Hook)
+    ├── miyagi.py            # Miyagi(c) von sysops: Einrichtung, Config, Zeitplan, Lauf auf dem Backup-Host
+    ├── backup_cycle.py      # Der letzte Lauf, von der Quelle gelesen; Überwachung, Weck-Zeitplan
+    ├── backups.py           # Backup-Zustand je Gast (Storages, Aufgabenprotokoll des Nodes)
     ├── dr.py                # Disaster Recovery (Replikat-Erkennung, Reverse-Sync, Config-Restore + Paket-Reinstall)
     ├── tasks.py             # In-Memory-Async-Task-Registry (lang laufende Ops)
     ├── templates/
