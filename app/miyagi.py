@@ -872,6 +872,14 @@ def _save_pairs(data: Dict[str, Any]) -> None:
     os.replace(tmp, PAIRS_FILE)
 
 
+def shutdown_expected(backup_address: str) -> bool:
+    """Whether the runs on this backup host end with a shutdown, as last seen
+    in its configs. Unknown (never seen) counts as no: a host that is meant to
+    stay on must not be reported for staying on."""
+    rec = _load_pairs().get(backup_address or "") or {}
+    return any(p.get("shutdown") == "yes" for p in rec.get("pairs") or [])
+
+
 def list_pairs(hosts: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Every Miyagi pair of the estate: each registered host is asked for its
     configs. A backup host that is off -- its normal state -- answers from

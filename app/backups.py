@@ -678,6 +678,20 @@ def host_backup_states(host: Dict[str, Any], vmids: Optional[List[str]] = None,
         except Exception as e:                    # evidence is a bonus, never a failure
             log.warning("backups: task log read failed for %s: %s",
                         host.get("address"), e)
+    # Guests that are backed up but covered by no job: in a pull setup the run
+    # of the backup host is the job. Asked only when such a guest exists, so a
+    # host with ordinary backup jobs costs no extra round trip.
+    if any(s.get("reason") == "no_job" for s in states.values()):
+        try:
+            from app.backup_cycle import run_covers_backups
+            if run_covers_backups(host, cache_ttl=cache_ttl):
+                for s in states.values():
+                    if s.get("reason") == "no_job":
+                        s.update(state=STATE_OK, reason="ok", covered=True,
+                                 covered_by=["miyagi"])
+        except Exception as e:
+            log.warning("backups: cycle coverage check failed for %s: %s",
+                        host.get("address"), e)
     return {
         "states": states,
         "tasklog": tasklog,

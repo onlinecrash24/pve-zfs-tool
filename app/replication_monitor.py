@@ -114,6 +114,8 @@ WARN_FACTOR = 2.0
 CRIT_FACTOR = 4.0
 # Hard floor when no cron is set yet — assume "should run hourly".
 DEFAULT_INTERVAL_SECONDS = 3600
+# A pair run by Miyagi has no cron line; its run comes once per wake.
+MANAGED_INTERVAL_SECONDS = 86400
 # Minimum cooldown between successive notifications for the same pair.
 ALERT_COOLDOWN_SECONDS = 6 * 3600
 
@@ -215,7 +217,14 @@ def _check_pair(host: Dict[str, Any], cfg_entry: Dict[str, Any]) -> Dict[str, An
     lag = (now - last_sync_ts) if last_sync_ts else None
 
     # Classify
-    if not schedule:
+    managed = cfg_entry.get("managed_by") or ""
+    if managed == "miyagi":
+        # No cron line of ours exists and none should: the Miyagi run starts
+        # the replication itself, once per wake. "No cron" would be a false
+        # finding; a daily run is what the workflow means.
+        interval = MANAGED_INTERVAL_SECONDS
+        status = _classify(lag, interval) if last_sync_ts else "pending"
+    elif not schedule:
         status = "no_schedule" if not last_sync_ts else _classify(lag, DEFAULT_INTERVAL_SECONDS)
     else:
         status = _classify(lag, interval or DEFAULT_INTERVAL_SECONDS)
@@ -232,6 +241,7 @@ def _check_pair(host: Dict[str, Any], cfg_entry: Dict[str, Any]) -> Dict[str, An
         "last_sync_ts": last_sync_ts,
         "lag_seconds": lag,
         "status": status,
+        "managed_by": managed,
         "checked_at": now,
     }
 

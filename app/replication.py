@@ -381,6 +381,19 @@ def _validate_conf_path(path: str) -> str:
     return path
 
 
+def managed_by(values: Dict[str, Any]) -> str:
+    """Who rewrites this zsync config, if anyone besides this tool.
+
+    The Miyagi script (sysops) writes ``/etc/bashclub/<source>.conf`` anew at
+    the start of every run and stamps it with a ``checkzfs_prefix`` of
+    ``miyagi-<source>-<backup>-<tag>``. A change made here would last until
+    the next run, and a cron line added here would start a second replication
+    beside Miyagi's own.
+    """
+    prefix = str((values or {}).get("checkzfs_prefix") or "").strip().strip("'\"")
+    return "miyagi" if prefix.startswith("miyagi-") else ""
+
+
 def _read_config_file(host: Dict[str, Any], cfg_path: str) -> Dict[str, Any]:
     r = run_command(host, f"cat {shlex.quote(cfg_path)} 2>/dev/null", timeout=10)
     if not r["success"] or not r["stdout"]:
@@ -410,6 +423,18 @@ def write_config(host: Dict[str, Any], values: Dict[str, str],
     ``values["source"]``; otherwise the legacy default is used.
     """
     cfg_path = config_path_for(source or values.get("source"))
+
+    # A config the Miyagi script rewrites on every run is not edited here: the
+    # change would be gone after the next run without anyone being told.
+    current = _read_config_file(host, cfg_path)
+    if current.get("exists") and managed_by(current.get("values")) == "miyagi":
+        return {
+            "success": False,
+            "config_path": cfg_path,
+            "stderr": ("this config is written by Miyagi on every run -- "
+                       "change it in the Miyagi config instead"),
+            "error_code": "managed_by_miyagi",
+        }
 
     # Same-host pool overlap guard. If the source spec resolves to the
     # SAME machine we're writing the config on, the target pool MUST be
@@ -692,6 +717,7 @@ def list_configs(host: Dict[str, Any], cache_ttl: int = 0) -> Dict[str, Any]:
                         # zsync's local mode: no SSH, replication on one host.
                         # Removed upstream after 1.0.19 -- see LOCAL_MODE_LAST_VERSION.
                         "local_mode": not src,
+                        "managed_by": managed_by(parsed["values"]),
                     })
                 cur = None
             elif cur is not None:

@@ -627,6 +627,11 @@ def _probe(host: Dict[str, Any]) -> bool:
         return False
 
 
+def _shutdown_expected(address: str) -> bool:
+    from app.miyagi import shutdown_expected
+    return shutdown_expected(address)
+
+
 def _sample(host: Dict[str, Any]) -> None:
     from app.metrics import _sample_and_monitor
     _sample_and_monitor(host)
@@ -689,7 +694,7 @@ def _tick(now: Optional[datetime] = None, now_ts: Optional[float] = None) -> Non
             if (now_ts > last_wake + expect and st.get("still_checked") != last_wake):
                 st["still_checked"] = last_wake
                 changed = True
-                if _probe(bhost):
+                if _shutdown_expected(bhost.get("address")) and _probe(bhost):
                     st["still_on_since_wake"] = last_wake
 
         # (c) the verdict
@@ -753,6 +758,19 @@ def start_scheduler():
         _stop.clear()
         _thread = threading.Thread(target=_loop, daemon=True, name="backup-cycle")
         _thread.start()
+
+
+def run_covers_backups(host: Dict[str, Any], cache_ttl: int = 300) -> bool:
+    """Whether a recent run of the pull setup backed this source up.
+
+    The run starts ``vzdump --all`` on the source from outside, so no job in
+    jobs.cfg covers the guests -- and "no enabled backup job covers this
+    guest" would then sit on every single row for ever. A backup part that is
+    not stale is what stands in for the job.
+    """
+    scfg = get_source_config(host.get("address"))
+    cycle = read_cycle(host, max_age_hours=scfg["max_age_hours"], cache_ttl=cache_ttl)
+    return bool(cycle and cycle.get("backup") and not cycle["backup"]["stale"])
 
 
 # ---------------------------------------------------------------------------

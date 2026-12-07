@@ -194,6 +194,7 @@ async function renderView() {
         snapshots: viewSnapshots,
         "snapshot-check": viewSnapshotCheck,
         replication: viewReplication,
+        miyagi: viewMiyagi,
         dr: viewDR,
         "config-restore": viewConfigRestore,
         inventory: viewInventory,
@@ -4452,6 +4453,664 @@ async function viewAudit() {
 
 
 // -- Replication (bashclub-zsync) -----------------------------------------
+// ---------------------------------------------------------------------------
+// Miyagi(c) by sysops (https://sysops.de) -- the pull backup host: setup,
+// operation, and the cycle card that reads the last run from the source.
+// The script is sysops' and is fetched from upstream on the backup host; this
+// view only does the handwork around it.
+// ---------------------------------------------------------------------------
+
+const MIYAGI_URL = "https://sysops.de";
+
+function _miyTs(ts) {
+    return ts ? new Date(ts * 1000).toLocaleString() : "—";
+}
+
+function _miyAgo(ts) {
+    if (!ts) return "";
+    return _formatAge(Math.max(0, Math.round(Date.now() / 1000 - ts)));
+}
+
+function _cycleBadge(status) {
+    const cls = { ok: "badge-success", warn: "badge-warning", failed: "badge-danger",
+                  missed: "badge-danger", pending: "badge-stopped", none: "badge-stopped" };
+    const s = cls[status] ? status : "none";
+    return h("span", { className: "badge " + cls[s], style: "font-weight:700" }, t("cyc_status_" + s));
+}
+
+// One local-check state as a small pill: 0 ok, 1 warn, 2 crit, else unknown.
+function _cycleChip(state, label, title) {
+    const cls = state === 0 ? "badge-success" : state === 1 ? "badge-warning"
+        : state === 2 ? "badge-danger" : "badge-stopped";
+    return h("span", { className: "badge " + cls, title: title || "",
+                       style: "margin:0 6px 4px 0;font-weight:600" }, label);
+}
+
+function _miyagiCredit() {
+    const p = h("p", { className: "muted", style: "margin:0;font-size:13px" });
+    p.appendChild(document.createTextNode(t("miy_credit") + " "));
+    p.appendChild(h("a", { href: MIYAGI_URL, target: "_blank", rel: "noopener noreferrer" }, "sysops.de"));
+    return p;
+}
+
+// The last run of a pull setup as the source knows it. Returns null when the
+// source has no such run and nothing is configured -- the card then stays away.
+function _cycleCard(data, opts = {}) {
+    if (!data) return null;
+    const cfg = data.config || {};
+    const cyc = data.cycle;
+    const wanted = cfg.monitor || (cfg.wake || {}).enabled;
+    if (!data.readable && !wanted) return null;
+    if (data.readable && (!cyc || cyc.status === "none") && !wanted && !opts.always) return null;
+
+    const card = h("div", { className: "card", style: "margin-bottom:16px" });
+    const head = h("div", { className: "card-header" }, [
+        h("span", {}, t("cyc_title")),
+        data.readable && cyc ? _cycleBadge(cyc.status) : h("span", { className: "badge badge-stopped" }, t("cyc_unreadable")),
+    ]);
+    card.appendChild(head);
+    const body = h("div", { className: "card-body", style: "font-size:13px" });
+    card.appendChild(body);
+
+    if (!data.readable || !cyc) {
+        body.appendChild(h("p", { className: "muted", style: "margin:0" }, t("cyc_unreadable_hint")));
+        return card;
+    }
+
+    const facts = h("div", { style: "display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin-bottom:10px" });
+    const fact = (label, value) => {
+        facts.appendChild(h("span", { className: "muted" }, label));
+        facts.appendChild(h("span", {}, value));
+    };
+    fact(t("cyc_partner"), cyc.partner || "—");
+    fact(t("cyc_last_run"), cyc.last_run ? `${_miyTs(cyc.last_run)} (${t("cyc_ago", _miyAgo(cyc.last_run))})` : t("cyc_never"));
+    if (cyc.shutdown) fact(t("cyc_shutdown"), _miyTs(cyc.shutdown.ts));
+    if (data.last_wake) fact(t("cyc_last_wake"), _miyTs(data.last_wake));
+    if (data.next_wake) fact(t("cyc_next_wake"), _miyTs(data.next_wake));
+    fact(t("cyc_limit"), t("cyc_limit_hours", String(cyc.max_age_hours)) +
+        (cfg.monitor ? "" : " · " + t("cyc_not_monitored")));
+    body.appendChild(facts);
+
+    if ((cyc.problems || []).length) {
+        const ul = h("ul", { style: "margin:0 0 10px 18px;padding:0;color:var(--danger)" });
+        cyc.problems.forEach(p => ul.appendChild(h("li", {}, t("cyc_problem_" + p))));
+        body.appendChild(ul);
+    }
+    if (cyc.spool_dir === "missing" || cyc.spool_dir === "not_a_dir") {
+        body.appendChild(h("p", { style: "color:var(--warning);margin:0 0 10px 0" }, t("cyc_spool_" + cyc.spool_dir)));
+    }
+
+    const section = (title, ts, children) => {
+        const box = h("div", { style: "margin-bottom:10px" });
+        box.appendChild(h("div", { style: "font-weight:600;margin-bottom:4px" }, [
+            h("span", {}, title),
+            ts ? h("span", { className: "muted", style: "font-weight:400;margin-left:8px;font-size:12px" }, _miyTs(ts)) : null,
+        ]));
+        children.forEach(c => c && box.appendChild(c));
+        body.appendChild(box);
+    };
+
+    if (cyc.backup) {
+        const row = h("div");
+        if (cyc.backup.overall != null) row.appendChild(_cycleChip(cyc.backup.overall, t("cyc_backup_overall")));
+        Object.keys(cyc.backup.guests || {}).sort((a, b) => Number(a) - Number(b)).forEach(vmid => {
+            const g = cyc.backup.guests[vmid];
+            row.appendChild(_cycleChip(g.state, vmid, g.text));
+        });
+        section(t("cyc_backup"), cyc.backup.ts, [row]);
+    }
+    if (cyc.replication) {
+        const c = cyc.replication.counts || {};
+        const row = h("div", {}, [
+            _cycleChip(0, `${t("cyc_ok")}: ${c.ok || 0}`),
+            c.warn ? _cycleChip(1, `${t("cyc_warn")}: ${c.warn}`) : null,
+            c.crit ? _cycleChip(2, `${t("cyc_crit")}: ${c.crit}`) : null,
+            c.unknown ? _cycleChip(3, `${t("cyc_unknown")}: ${c.unknown}`) : null,
+        ]);
+        const bad = h("div", { style: "font-family:monospace;font-size:11px" });
+        (cyc.replication.bad || []).slice(0, 20).forEach(b =>
+            bad.appendChild(h("div", {}, `${b.state == null ? "?" : b.state} ${b.service} — ${b.text}`)));
+        section(t("cyc_replication"), cyc.replication.ts, [row, bad]);
+    }
+    if (cyc.maintenance) {
+        const row = h("div");
+        [["prune", "Prune"], ["gc", "GC"], ["verify", "Verify"]].forEach(([k, label]) => {
+            const m = cyc.maintenance[k];
+            if (m) row.appendChild(_cycleChip(m.state, label, m.text));
+        });
+        section(t("cyc_maintenance"), cyc.maintenance.ts, [row]);
+    }
+
+    if ((cyc.raw || []).length) {
+        const det = h("details", { style: "margin-top:6px" });
+        det.appendChild(h("summary", { className: "muted", style: "cursor:pointer" }, t("cyc_raw")));
+        cyc.raw.forEach(f => {
+            det.appendChild(h("div", { style: "font-family:monospace;font-size:11px;margin-top:6px" },
+                `${f.name} · ${_miyTs(f.mtime)}`));
+            if ((f.lines || []).length) {
+                det.appendChild(h("pre", { style: "font-size:11px;margin:2px 0 0 0;white-space:pre-wrap" }, f.lines.join("\n")));
+            }
+        });
+        body.appendChild(det);
+    }
+    if (opts.link) {
+        const more = h("button", { className: "btn btn-sm", style: "margin-top:10px" }, t("cyc_open_miyagi"));
+        more.onclick = () => navigate("miyagi");
+        body.appendChild(more);
+    }
+    return card;
+}
+
+// Config form layout: [key, kind]. kind: yn | text | num | day
+const MIYAGI_FORM = [
+    ["miy_grp_repl", [["ZSYNC", "yn"], ["ZFSTRGT", "text"], ["ZPUSHTAG", "text"], ["ZPUSHLABEL", "text"],
+                      ["ZPUSHKEEP", "num"], ["ZPUSHMINKEEP", "num"], ["ZPUSHFILTER", "text"], ["REPLEXCLUDE", "text"]]],
+    ["miy_grp_backup", [["BACKUPSERVER", "yn"], ["PBSHOST", "text"], ["PBSPORT", "num"], ["PBSUSER", "text"],
+                        ["BACKUPSTORE", "text"], ["BACKUPSTOREPBS", "text"], ["MAINTDAY", "day"],
+                        ["BACKUPEXCLUDE", "text"], ["FLEECING_STORAGE", "text"], ["VZDUMP_BWLIMIT", "num"],
+                        ["VZDUMP_IONICE", "num"]]],
+    ["miy_grp_system", [["SOURCEPORT", "num"], ["SOURCEUSER", "text"], ["UPDATES", "yn"], ["REBOOT", "yn"],
+                        ["DYNROUTE", "yn"], ["DDNS_GATEWAY", "text"], ["DDNS_SERVER", "text"]]],
+];
+
+function _weekdayName(i) {
+    // 1 January 2024 was a Monday; index 0 = Monday as in the stored config.
+    return new Date(2024, 0, 1 + i).toLocaleDateString(getLang() === "de" ? "de-DE" : "en-GB", { weekday: "short" });
+}
+
+async function viewMiyagi() {
+    setContent(loading());
+    let hosts;
+    try { hosts = await API.get("/api/hosts"); }
+    catch (e) { setContent(h("p", { className: "muted" }, e.message || t("failed"))); return; }
+
+    const container = h("div");
+    container.appendChild(h("div", { className: "page-header" }, [
+        h("h2", {}, t("miy_title")),
+        h("p", {}, t("miy_subtitle")),
+    ]));
+    container.appendChild(h("div", { className: "card", style: "margin-bottom:16px" },
+        h("div", { className: "card-body" }, _miyagiCredit())));
+
+    if (!hosts || hosts.length < 2) {
+        container.appendChild(h("div", { className: "card" },
+            h("div", { className: "card-body" }, t("miy_need_two_hosts"))));
+        setContent(container);
+        return;
+    }
+    const hostName = addr => {
+        const x = hosts.find(v => v.address === addr);
+        return x ? `${x.name || x.address} (${x.address})` : addr;
+    };
+
+    // -- pairs across the estate ------------------------------------------------
+    const pairsCard = h("div", { className: "card", style: "margin-bottom:16px" });
+    const pairsRefresh = h("button", { className: "btn btn-sm" }, t("refresh"));
+    pairsCard.appendChild(h("div", { className: "card-header" }, [h("span", {}, t("miy_pairs_title")), pairsRefresh]));
+    const pairsBody = h("div", { className: "card-body" });
+    pairsCard.appendChild(pairsBody);
+    container.appendChild(pairsCard);
+    let pairs = [];
+
+    // -- selection ----------------------------------------------------------------
+    const mkSel = () => {
+        const sel = h("select", { className: "form-control", style: "min-width:240px" });
+        sel.appendChild(h("option", { value: "" }, "—"));
+        hosts.forEach(x => sel.appendChild(h("option", { value: x.address }, `${x.name || x.address} (${x.address})`)));
+        return sel;
+    };
+    const backupSel = mkSel();
+    const sourceSel = mkSel();
+    const selCard = h("div", { className: "card", style: "margin-bottom:16px" });
+    selCard.appendChild(h("div", { className: "card-header" }, t("miy_select_title")));
+    selCard.appendChild(h("div", { className: "card-body" }, h("div", { className: "form-row" }, [
+        h("div", { className: "form-group" }, [h("label", {}, t("miy_backup_host")), backupSel]),
+        h("div", { className: "form-group" }, [h("label", {}, t("miy_source_host")), sourceSel]),
+    ])));
+    container.appendChild(selCard);
+    const body = h("div");
+    container.appendChild(body);
+    setContent(container);
+
+    async function refreshPairs() {
+        pairsBody.innerHTML = loading();
+        try { pairs = (await API.get("/api/miyagi/pairs")).pairs || []; }
+        catch (e) { pairs = []; }
+        pairsBody.innerHTML = "";
+        if (!pairs.length) {
+            pairsBody.appendChild(h("p", { className: "muted", style: "margin:0" }, t("miy_pairs_empty")));
+            return;
+        }
+        const tbl = h("table", { className: "data-table", style: "margin:0;font-size:13px;width:100%" });
+        tbl.appendChild(h("thead", {}, h("tr", {}, [
+            h("th", { style: "width:110px" }, t("miy_col_status")), h("th", {}, t("miy_source_host")),
+            h("th", {}, t("miy_backup_host")), h("th", {}, t("miy_col_target")),
+            h("th", {}, t("miy_col_mode")), h("th", { style: "width:100px;text-align:right" }, ""),
+        ])));
+        const tb = h("tbody");
+        pairs.forEach(p => {
+            const mode = [p.zsync === "yes" ? "ZFS" : null, p.backup === "yes" ? "PBS" : null].filter(Boolean).join(" + ") || "—";
+            const open = h("button", { className: "btn btn-sm btn-primary" }, t("miy_open"));
+            open.disabled = !p.source_registered;
+            open.title = p.source_registered ? "" : t("miy_source_unregistered");
+            open.onclick = () => {
+                backupSel.value = p.backup_host; sourceSel.value = p.source; renderPair();
+                setTimeout(() => selCard.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+            };
+            tb.appendChild(h("tr", {}, [
+                h("td", {}, p.cycle_status ? _cycleBadge(p.cycle_status) : h("span", { className: "badge badge-stopped" }, t("cyc_status_none"))),
+                h("td", {}, hostName(p.source)),
+                h("td", {}, [h("span", {}, p.backup_name + " "),
+                             p.stale ? h("span", { className: "badge badge-stopped", title: t("miy_stale_hint", _miyTs(p.seen)) }, t("miy_stale")) : null]),
+                h("td", { style: "font-family:monospace;font-size:12px" }, p.target || "—"),
+                h("td", {}, mode),
+                h("td", { style: "text-align:right" }, open),
+            ]));
+        });
+        tbl.appendChild(tb);
+        pairsBody.appendChild(tbl);
+    }
+    pairsRefresh.onclick = refreshPairs;
+
+    // One row of the setup list: state mark, label, detail, actions.
+    function stepRow(state, label, detail, actions) {
+        const mark = state === true ? ["✓", "badge-success"] : state === false ? ["!", "badge-warning"] : ["?", "badge-stopped"];
+        return h("div", { style: "display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)" }, [
+            h("span", { className: "badge " + mark[1], style: "min-width:22px;text-align:center;font-weight:700" }, mark[0]),
+            h("div", { style: "flex:1;min-width:0" }, [
+                h("div", { style: "font-weight:600" }, label),
+                detail ? h("div", { className: "muted", style: "font-size:12px;word-break:break-word" }, detail) : null,
+            ]),
+            h("div", { style: "display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end" }, actions || []),
+        ]);
+    }
+
+    // A button that runs an async action, shows the outcome, then reloads.
+    function actionBtn(label, fn, { cls = "btn btn-sm", confirmText = "", reload = true } = {}) {
+        const b = h("button", { className: cls }, label);
+        b.onclick = async () => {
+            if (confirmText && !confirm(confirmText)) return;
+            b.disabled = true;
+            try {
+                const r = await fn();
+                if (r && r.success === false) toast(r.error || t("failed"), "error");
+                else toast(t("miy_done"), "success");
+            } catch (e) { toast(e.message || t("failed"), "error"); }
+            b.disabled = false;
+            if (reload) renderPair();
+        };
+        return b;
+    }
+
+    let renderSeq = 0;
+    async function renderPair() {
+        const b = backupSel.value, s = sourceSel.value;
+        const seq = ++renderSeq;
+        body.innerHTML = "";
+        if (!b) return;
+        if (s && s === b) {
+            body.appendChild(h("div", { className: "card" }, h("div", { className: "card-body" }, t("miy_same_host"))));
+            return;
+        }
+        body.innerHTML = loading();
+        let st, cyc = null;
+        try {
+            [st, cyc] = await Promise.all([
+                API.get(`/api/miyagi/status?host=${encodeURIComponent(b)}` + (s ? `&source=${encodeURIComponent(s)}` : "")),
+                s ? API.get(`/api/backup-cycle?host=${encodeURIComponent(s)}`).catch(() => null) : Promise.resolve(null),
+            ]);
+        } catch (e) {
+            if (seq === renderSeq) { body.innerHTML = ""; body.appendChild(h("p", { className: "muted" }, e.message || t("failed"))); }
+            return;
+        }
+        if (seq !== renderSeq || currentView !== "miyagi") return;
+        body.innerHTML = "";
+        const mkCard = (title) => {
+            const card = h("div", { className: "card", style: "margin-bottom:16px" });
+            card.appendChild(h("div", { className: "card-header" }, title));
+            const cb = h("div", { className: "card-body" });
+            card.appendChild(cb);
+            body.appendChild(card);
+            return cb;
+        };
+        const up = st.reachable;
+        const cfg = st.config || null;
+        const vals = cfg ? cfg.values : {};
+        const src = st.source || null;
+
+        // -- backup host ------------------------------------------------------------
+        const bc = mkCard(t("miy_card_backup", hostName(b)));
+        if (!up) {
+            bc.appendChild(h("p", { style: "margin:0 0 10px 0" }, t("miy_backup_down")));
+            bc.appendChild(actionBtn(t("miy_wake_now"), () => s && cyc && cyc.wake_mac
+                ? API.post("/api/backup-cycle/wake", { host: s })
+                : API.post("/api/hosts/wol", { address: b }), { cls: "btn btn-sm btn-primary", reload: false }));
+        } else {
+            bc.appendChild(stepRow(st.installed, t("miy_step_script"),
+                st.installed ? (st.managed ? t("miy_script_commit", st.commit, (st.commit_date || "").slice(0, 10)) : t("miy_script_foreign"))
+                             : t("miy_script_missing", st.repo_url),
+                [!st.installed ? actionBtn(t("miy_install"), () => API.post("/api/miyagi/install", { host: b }), { cls: "btn btn-sm btn-primary" }) : null,
+                 st.managed ? (() => {
+                     const btn = h("button", { className: "btn btn-sm" }, t("miy_check_update"));
+                     btn.onclick = async () => {
+                         btn.disabled = true;
+                         try {
+                             const u = await API.get(`/api/miyagi/update?host=${encodeURIComponent(b)}`);
+                             if (!u.success) toast(u.error || t("failed"), "error");
+                             else if (!u.update) toast(t("miy_up_to_date", u.current), "success");
+                             else if (confirm(t("miy_update_confirm", u.current, u.available) + "\n\n" + (u.commits || []).join("\n"))) {
+                                 const r = await API.post("/api/miyagi/update", { host: b });
+                                 toast(r.success ? t("miy_done") : (r.error || t("failed")), r.success ? "success" : "error");
+                                 renderPair(); return;
+                             }
+                         } catch (e) { toast(e.message || t("failed"), "error"); }
+                         btn.disabled = false;
+                     };
+                     return btn;
+                 })() : null]));
+            const hasZsync = st.bins.includes("bashclub-zsync") && st.bins.includes("checkzfs");
+            bc.appendChild(stepRow(hasZsync, t("miy_step_zsync"), hasZsync ? "" : t("miy_zsync_missing"),
+                [!hasZsync ? actionBtn(t("miy_install"), () => API.post("/api/replication/install", { host: b })) : null]));
+            if (s) {
+                const trusted = !!(st.trust && st.trust.probe_ok);
+                bc.appendChild(stepRow(trusted, t("miy_step_ssh_source"), trusted ? "" : ((st.trust || {}).output || ""),
+                    [!trusted ? actionBtn(t("miy_setup_ssh"), () => API.post("/api/replication/bootstrap-ssh", { target: b, source: s }),
+                        { cls: "btn btn-sm btn-primary" }) : null]));
+            }
+            (st.hooks || []).forEach(hk => {
+                bc.appendChild(stepRow(null, `${t("miy_hook")} ${hk.stage}/${hk.name}`,
+                    hk.enabled ? t("miy_hook_on") : t("miy_hook_off"),
+                    [actionBtn(hk.enabled ? t("miy_disable") : t("miy_enable"),
+                        () => API.post("/api/miyagi/hook", { host: b, stage: hk.stage, name: hk.name, enable: !hk.enabled }),
+                        { confirmText: hk.enabled ? "" : t("miy_hook_confirm", hk.name) })]));
+            });
+            const mac = (st.backup || {}).wol_mac || "";
+            bc.appendChild(stepRow(!!mac, t("miy_step_wol"), mac || t("miy_wol_unknown"),
+                [st.installed ? actionBtn(t("miy_wol_arm"), () => API.post("/api/miyagi/wol-arm", { host: b }),
+                    { confirmText: t("miy_wol_confirm") }) : null]));
+            const standby = !!(st.backup || {}).standby;
+            bc.appendChild(stepRow(standby, t("miy_step_standby"), t("miy_standby_hint"),
+                [actionBtn(standby ? t("miy_standby_off") : t("miy_standby_on"),
+                    () => API.post("/api/hosts/standby", { address: b, standby: !standby }))]));
+        }
+
+        if (!s) {
+            body.appendChild(h("p", { className: "muted" }, t("miy_pick_source")));
+            return;
+        }
+
+        // -- source -------------------------------------------------------------------
+        const sc = mkCard(t("miy_card_source", hostName(s)));
+        if (!src || !src.reachable) {
+            sc.appendChild(h("p", { className: "muted", style: "margin:0" }, t("miy_source_down")));
+        } else {
+            sc.appendChild(stepRow(src.spool === "ok", t("miy_step_spool"),
+                src.spool === "ok" ? t("miy_spool_ok") : t("cyc_spool_" + (src.spool === "not_a_dir" ? "not_a_dir" : "missing")),
+                [src.spool === "missing" ? actionBtn(t("miy_create"), () => API.post("/api/backup-cycle/spool-dir", { host: s }),
+                    { cls: "btn btn-sm btn-primary" }) : null]));
+            const pbs = (src.storages || []).filter(x => x.type === "pbs");
+            sc.appendChild(stepRow(pbs.length > 0, t("miy_step_pbs_storage"),
+                pbs.length ? pbs.map(x => `${x.name} (${x.status})`).join(", ") : t("miy_pbs_storage_hint"), []));
+            sc.appendChild(stepRow(src.pveconf ? true : null, t("miy_step_pveconf"),
+                src.pveconf ? t("miy_pveconf_yes") : t("miy_pveconf_no"), []));
+            const tagBox = h("div", { style: "margin-top:8px" });
+            const tagBtn = h("button", { className: "btn btn-sm" }, t("miy_tag_datasets"));
+            tagBtn.onclick = async () => {
+                const tag = (vals.ZPUSHTAG || "bashclub:zsync");
+                tagBox.innerHTML = loading();
+                let r;
+                try { r = await API.get(`/api/replication/tagged-datasets?host=${encodeURIComponent(s)}&tag=${encodeURIComponent(tag)}`); }
+                catch (e) { tagBox.innerHTML = ""; toast(e.message || t("failed"), "error"); return; }
+                tagBox.innerHTML = "";
+                tagBox.appendChild(h("p", { className: "muted", style: "font-size:12px" }, t("miy_tag_hint", tag)));
+                const boxes = [];
+                (r.datasets || []).forEach(d => {
+                    const cb = h("input", { type: "checkbox" });
+                    cb.checked = !!d.tagged;
+                    boxes.push([cb, d]);
+                    tagBox.appendChild(h("label", { className: "checkbox-label", style: "display:block;font-family:monospace;font-size:12px" }, [
+                        cb, document.createTextNode(" " + d.name + (d.value && d.value !== "all" ? `  [${d.value}]` : "")),
+                    ]));
+                });
+                tagBox.appendChild(actionBtn(t("save"), () => API.post("/api/replication/set-tags", {
+                    host: s, tag, value: "all",
+                    enable: boxes.filter(([cb, d]) => cb.checked && !d.tagged).map(([, d]) => d.name),
+                    disable: boxes.filter(([cb, d]) => !cb.checked && d.tagged).map(([, d]) => d.name),
+                }), { cls: "btn btn-sm btn-primary", reload: false }));
+            };
+            sc.appendChild(tagBtn);
+            sc.appendChild(tagBox);
+        }
+
+        // -- configuration ----------------------------------------------------------------
+        if (up && st.installed) {
+            const cc = mkCard(t("miy_card_config", cfg ? cfg.config_path : ""));
+            const inputs = {};
+            const foreign = new Set((cfg && cfg.foreign) || []);
+            const sourceEntry = hosts.find(x => x.address === s) || {};
+            const preset = { ZFSTRGT: `rpool/repl/${(src && src.hostname) || sourceEntry.name || "source"}` };
+            MIYAGI_FORM.forEach(([grp, fields]) => {
+                cc.appendChild(h("div", { style: "font-weight:600;margin:10px 0 6px 0" }, t(grp)));
+                const grid = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 14px" });
+                fields.forEach(([key, kind]) => {
+                    let inp;
+                    const cur = (vals[key] != null && vals[key] !== "") ? vals[key] : (cfg && cfg.exists ? (vals[key] || "") : (preset[key] || vals[key] || ""));
+                    if (kind === "yn") {
+                        inp = h("select", { className: "form-control" }, [h("option", { value: "yes" }, t("yes")), h("option", { value: "no" }, t("no"))]);
+                        inp.value = cur === "yes" ? "yes" : "no";
+                    } else if (kind === "day") {
+                        inp = h("select", { className: "form-control" });
+                        for (let i = 1; i <= 7; i++) inp.appendChild(h("option", { value: String(i) }, _weekdayName(i - 1)));
+                        inp.value = cur || "7";
+                    } else {
+                        inp = h("input", { className: "form-control", type: "text", autocomplete: "off", spellcheck: "false" });
+                        inp.value = cur;
+                    }
+                    if (foreign.has(key)) { inp.disabled = true; inp.title = t("miy_foreign"); }
+                    inputs[key] = inp;
+                    grid.appendChild(h("div", { className: "form-group", style: "margin:0" }, [
+                        h("label", { style: "font-family:monospace;font-size:12px" }, key),
+                        inp,
+                        h("div", { className: "muted", style: "font-size:11px;margin-top:2px" },
+                            foreign.has(key) ? t("miy_foreign") : t("miy_f_" + key)),
+                    ]));
+                });
+                cc.appendChild(grid);
+            });
+            if (cfg && cfg.secret_set) cc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:10px 0 0 0" }, t("miy_secret_kept")));
+            if (cfg && (cfg.extra || []).length) {
+                cc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:6px 0 0 0" }, t("miy_extra_kept", cfg.extra.join(", "))));
+            }
+
+            // The PBS is reached by the backup host, never by this tool.
+            const pbsOut = h("div", { style: "font-size:12px;margin-top:8px" });
+            const pbsRow = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px" });
+            const keyBtn = h("button", { className: "btn btn-sm" }, t("miy_show_key"));
+            keyBtn.onclick = async () => {
+                try {
+                    const r = await API.post("/api/miyagi/pubkey", { host: b });
+                    pbsOut.innerHTML = "";
+                    pbsOut.appendChild(h("p", { className: "muted", style: "margin:0 0 4px 0" }, t("miy_key_hint")));
+                    const ta = h("textarea", { className: "form-control", readonly: "readonly", rows: "3", style: "font-family:monospace;font-size:11px" });
+                    ta.value = r.pubkey || "";
+                    pbsOut.appendChild(ta);
+                } catch (e) { toast(e.message || t("failed"), "error"); }
+            };
+            const probeBtn = h("button", { className: "btn btn-sm" }, t("miy_probe_pbs"));
+            probeBtn.onclick = async () => {
+                probeBtn.disabled = true;
+                try {
+                    const r = await API.post("/api/miyagi/pbs-probe", { host: b, pbs_host: inputs.PBSHOST.value.trim(),
+                        port: inputs.PBSPORT.value.trim(), user: inputs.PBSUSER.value.trim() });
+                    pbsOut.innerHTML = "";
+                    const msg = r.error ? r.error : r.is_pbs ? t("miy_pbs_ok", r.version)
+                        : r.host_key_unknown ? t("miy_pbs_hostkey") : r.reached ? t("miy_pbs_not_pbs") : t("miy_pbs_unreached");
+                    pbsOut.appendChild(h("div", { style: `color:var(--${r.is_pbs ? "success" : "warning"})` }, msg));
+                    if (!r.is_pbs && r.output) pbsOut.appendChild(h("pre", { style: "font-size:11px;white-space:pre-wrap;margin:4px 0 0 0" }, r.output));
+                } catch (e) { toast(e.message || t("failed"), "error"); }
+                probeBtn.disabled = false;
+            };
+            const saveBtn = actionBtn(t("save"), () => {
+                const values = {};
+                Object.entries(inputs).forEach(([k, el]) => { if (!foreign.has(k)) values[k] = el.value.trim(); });
+                return API.post("/api/miyagi/config", { host: b, source: s, values });
+            }, { cls: "btn btn-sm btn-primary" });
+            pbsRow.appendChild(saveBtn);
+            pbsRow.appendChild(keyBtn);
+            pbsRow.appendChild(probeBtn);
+            cc.appendChild(pbsRow);
+            cc.appendChild(pbsOut);
+        }
+
+        // -- schedule on the backup host ------------------------------------------------------
+        if (up && st.installed && (st.configs || []).length) {
+            const zc = mkCard(t("miy_card_schedule"));
+            let order = (st.order || []).filter(p => st.configs.includes(p));
+            st.configs.forEach(p => { if (!order.includes(p)) order.push(p); });
+            const list = h("div", { style: "margin-bottom:10px" });
+            const drawOrder = () => {
+                list.innerHTML = "";
+                order.forEach((p, i) => {
+                    const upBtn = h("button", { className: "btn btn-sm", title: t("miy_move_up") }, "↑");
+                    const dnBtn = h("button", { className: "btn btn-sm", title: t("miy_move_down") }, "↓");
+                    upBtn.disabled = i === 0; dnBtn.disabled = i === order.length - 1;
+                    upBtn.onclick = () => { [order[i - 1], order[i]] = [order[i], order[i - 1]]; drawOrder(); };
+                    dnBtn.onclick = () => { [order[i + 1], order[i]] = [order[i], order[i + 1]]; drawOrder(); };
+                    list.appendChild(h("div", { style: "display:flex;gap:8px;align-items:center;padding:3px 0" }, [
+                        h("span", { className: "muted", style: "width:20px" }, String(i + 1) + "."),
+                        h("span", { style: "font-family:monospace;font-size:12px;flex:1" }, p),
+                        (st.order || []).includes(p) ? null : h("span", { className: "badge badge-warning" }, t("miy_not_scheduled")),
+                        upBtn, dnBtn,
+                    ]));
+                });
+            };
+            drawOrder();
+            zc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:0 0 8px 0" }, t("miy_schedule_hint")));
+            zc.appendChild(list);
+            const onBoot = h("input", { type: "checkbox" });
+            onBoot.checked = st.wrapper ? !!st.schedule.on_boot : true;
+            const shut = h("input", { type: "checkbox" });
+            shut.checked = pairs.some(p => p.backup_host === b && p.shutdown === "yes");
+            const safety = h("input", { className: "form-control", type: "time", style: "max-width:140px" });
+            safety.value = st.schedule.safety_time || "";
+            zc.appendChild(h("label", { className: "checkbox-label", style: "display:block" }, [onBoot, document.createTextNode(" " + t("miy_on_boot"))]));
+            zc.appendChild(h("label", { className: "checkbox-label", style: "display:block" }, [shut, document.createTextNode(" " + t("miy_shutdown"))]));
+            zc.appendChild(h("div", { className: "form-group", style: "margin-top:8px" }, [h("label", {}, t("miy_safety_time")), safety]));
+            if ((st.cron || []).length) {
+                zc.appendChild(h("pre", { style: "font-size:11px;white-space:pre-wrap;margin:6px 0" }, st.cron.join("\n")));
+            }
+            zc.appendChild(h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+                actionBtn(t("miy_schedule_save"), async () => {
+                    const r = await API.post("/api/miyagi/schedule", { host: b, order, shutdown: shut.checked,
+                        on_boot: onBoot.checked, safety_time: safety.value });
+                    refreshPairs();
+                    return r;
+                }, { cls: "btn btn-sm btn-primary", confirmText: shut.checked ? t("miy_shutdown_confirm") : "" }),
+                st.wrapper ? actionBtn(t("miy_schedule_remove"), () => API.del("/api/miyagi/schedule", { host: b }),
+                    { cls: "btn btn-sm btn-danger", confirmText: t("miy_schedule_remove_confirm") }) : null,
+            ]));
+        }
+
+        // -- monitoring and wake schedule (kept in this tool) ---------------------------------------
+        if (cyc) {
+            const wc = mkCard(t("miy_card_watch"));
+            const c = cyc.config || {};
+            const w = c.wake || {};
+            const mon = h("input", { type: "checkbox" }); mon.checked = !!c.monitor;
+            const maxAge = h("input", { className: "form-control", type: "number", min: "1", max: "744", style: "max-width:120px" });
+            maxAge.value = c.max_age_hours || 26;
+            const wakeOn = h("input", { type: "checkbox" }); wakeOn.checked = !!w.enabled;
+            const wakeTime = h("input", { className: "form-control", type: "time", style: "max-width:140px" });
+            wakeTime.value = w.time || "19:00";
+            const expect = h("input", { className: "form-control", type: "number", min: "0.5", max: "72", step: "0.5", style: "max-width:120px" });
+            expect.value = w.expect_within_hours || 6;
+            const macInp = h("input", { className: "form-control", type: "text", autocomplete: "off", style: "max-width:220px",
+                                        placeholder: (st.backup || {}).wol_mac || "aa:bb:cc:dd:ee:ff" });
+            macInp.value = w.mac || "";
+            const days = [];
+            const dayRow = h("div", { style: "display:flex;gap:10px;flex-wrap:wrap" });
+            for (let i = 0; i < 7; i++) {
+                const cb = h("input", { type: "checkbox" });
+                cb.checked = (w.weekdays || [0, 1, 2, 3, 4, 5, 6]).includes(i);
+                days.push(cb);
+                dayRow.appendChild(h("label", { className: "checkbox-label" }, [cb, document.createTextNode(" " + _weekdayName(i))]));
+            }
+            wc.appendChild(h("label", { className: "checkbox-label", style: "display:block" }, [mon, document.createTextNode(" " + t("miy_monitor"))]));
+            wc.appendChild(h("div", { className: "form-row", style: "margin-top:8px" }, [
+                h("div", { className: "form-group" }, [h("label", {}, t("miy_max_age")), maxAge]),
+                h("div", { className: "form-group" }, [h("label", {}, t("miy_expect")), expect]),
+            ]));
+            wc.appendChild(h("label", { className: "checkbox-label", style: "display:block;margin-top:6px" }, [wakeOn, document.createTextNode(" " + t("miy_wake_schedule"))]));
+            wc.appendChild(h("div", { className: "form-row", style: "margin-top:8px" }, [
+                h("div", { className: "form-group" }, [h("label", {}, t("miy_wake_time")), wakeTime]),
+                h("div", { className: "form-group" }, [h("label", {}, t("miy_wake_mac")), macInp]),
+            ]));
+            wc.appendChild(dayRow);
+            wc.appendChild(h("p", { className: "muted", style: "font-size:12px;margin:8px 0" }, t("miy_watch_hint")));
+            wc.appendChild(h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+                actionBtn(t("save"), () => API.post("/api/backup-cycle/config", {
+                    host: s, monitor: mon.checked, max_age_hours: Number(maxAge.value), backup_host: b,
+                    wake: { enabled: wakeOn.checked, mac: macInp.value.trim(), time: wakeTime.value,
+                            weekdays: days.map((cb, i) => cb.checked ? i : -1).filter(i => i >= 0),
+                            expect_within_hours: Number(expect.value) },
+                }), { cls: "btn btn-sm btn-primary" }),
+                actionBtn(t("miy_wake_now"), () => API.post("/api/backup-cycle/wake", { host: s }), { reload: false }),
+            ]));
+            const card = _cycleCard(cyc, { always: true });
+            if (card) body.appendChild(card);
+        }
+
+        // -- operation ----------------------------------------------------------------------------
+        if (up && st.installed) {
+            const oc = mkCard(t("miy_card_run"));
+            const status = h("div", { className: "muted", style: "font-size:12px;margin-top:8px" });
+            const runBtn = (label, withSource) => {
+                const btn = h("button", { className: "btn btn-sm btn-primary" }, label);
+                btn.onclick = async () => {
+                    if (!confirm(t("miy_run_confirm"))) return;
+                    btn.disabled = true;
+                    try {
+                        const r = await API.post("/api/miyagi/run", withSource ? { host: b, source: s } : { host: b });
+                        if (!r.success) { toast(r.error || t("failed"), "error"); btn.disabled = false; return; }
+                        status.textContent = r.already_running ? t("miy_run_joined") : t("miy_run_started");
+                        pollReplicationTask(r.task_id, {
+                            maxSeconds: 13 * 3600,
+                            onTick: rec => { status.textContent = rec.progress || ""; },
+                            onDone: rec => {
+                                btn.disabled = false;
+                                const res = rec.result || {};
+                                status.textContent = (res.success ? "✓ " : "✗ ") + (res.shutdown ? t("miy_run_shutdown") : (res.summary || ""));
+                            },
+                            onError: msg => { btn.disabled = false; status.textContent = "✗ " + msg; },
+                        });
+                    } catch (e) { btn.disabled = false; toast(e.message || t("failed"), "error"); }
+                };
+                return btn;
+            };
+            const logBtn = (label, which) => {
+                const btn = h("button", { className: "btn btn-sm" }, label);
+                btn.onclick = () => openModalAsync(label, async () => {
+                    const r = await API.get(`/api/miyagi/log?host=${encodeURIComponent(b)}&lines=400&which=${which}`);
+                    if (!r.present) return `<p class="muted">${escapeHtml(t("miy_log_empty", r.path || ""))}</p>`;
+                    return `<pre style="font-size:11px;white-space:pre-wrap;max-height:60vh;overflow:auto">${escapeHtml(r.content)}</pre>`;
+                });
+                return btn;
+            };
+            oc.appendChild(h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, [
+                cfg && cfg.exists ? runBtn(t("miy_run_source"), true) : null,
+                st.wrapper ? runBtn(t("miy_run_all"), false) : null,
+                logBtn(t("miy_log_run"), "run"),
+                logBtn(t("miy_log_cron"), "cron"),
+            ]));
+            oc.appendChild(status);
+        }
+    }
+
+    backupSel.onchange = renderPair;
+    sourceSel.onchange = renderPair;
+    await refreshPairs();
+}
+
 async function viewReplication() {
     setContent(loading());
     let hosts;
@@ -4635,7 +5294,15 @@ async function viewReplication() {
                 h("td", { style: "font-size:12px" }, fmtAbs(lastTs)),
                 h("td", { style: "text-align:right;font-family:monospace;font-size:12px" }, fmtAge(lagSec)),
                 h("td", { style: "font-family:monospace;font-size:11px;color:var(--text-secondary)" }, p.path || ""),
-                h("td", { style: "text-align:right" }, [p.needs_import ? importBtn : openBtn, delBtn]),
+                // A pair Miyagi rewrites on every run is opened where it is
+                // configured; editing or deleting it here would not last.
+                h("td", { style: "text-align:right" }, p.managed_by === "miyagi"
+                    ? [(() => {
+                        const b = h("button", { className: "btn btn-sm btn-primary", title: t("repl_managed_miyagi_hint") }, t("nav_miyagi"));
+                        b.onclick = () => navigate("miyagi");
+                        return b;
+                    })()]
+                    : [p.needs_import ? importBtn : openBtn, delBtn]),
             ]));
         });
         tbl.appendChild(tb);
@@ -6360,6 +7027,9 @@ async function viewInventory() {
         error: m.backup_error,
     });
     if (invBkNote) card.appendChild(invBkNote);
+    // The run of a pull setup (Miyagi), when this source has one.
+    const invCycle = _cycleCard(m.cycle, { link: true });
+    if (invCycle) container.appendChild(invCycle);
     if (!guests.length) {
         card.appendChild(h("div", { className: "empty-state" },
             t("inv_empty").replace("{h}", currentHost)));
