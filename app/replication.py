@@ -1369,7 +1369,13 @@ def _crontab_rewrite_script(cfg_path: str, append_b64: Optional[str] = None) -> 
     previous content is kept as ~/crontab.bak-<timestamp> when it was not
     empty.
     """
-    re_b64 = base64.b64encode(own_cron_line_pattern(cfg_path).encode("utf-8")).decode("ascii")
+    return _crontab_rewrite_with(own_cron_line_pattern(cfg_path), append_b64)
+
+
+def _crontab_rewrite_with(pattern_ere: str, append_b64: Optional[str] = None) -> str:
+    """The same rewrite for any pattern of "the tool's own lines" -- used by
+    the Miyagi schedule, whose lines call a wrapper instead of zsync."""
+    re_b64 = base64.b64encode(pattern_ere.encode("utf-8")).decode("ascii")
     s = (
         f"RE=$(echo {shlex.quote(re_b64)} | base64 -d); "
         "TMP=$(mktemp); CUR=\"$TMP.cur\"; ERR=\"$TMP.err\"; "

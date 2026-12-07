@@ -1359,6 +1359,257 @@ def api_pve_guest_backups():
 
 
 # ---------------------------------------------------------------------------
+# API: Miyagi(c) by sysops -- setup and operation on the backup host
+# ---------------------------------------------------------------------------
+
+def _miyagi_hosts():
+    """(backup host, source host or None, error response) from the request.
+    ``host`` is the backup host; ``source`` an optional registered source."""
+    data = request.get_json(silent=True) or {}
+    b_addr = (request.args.get("host") or data.get("host") or "").strip()
+    s_addr = (request.args.get("source") or data.get("source") or "").strip()
+    backup = _find_host(b_addr) if b_addr else None
+    if not backup:
+        return None, None, (jsonify({"success": False, "error": "Backup host not found"}), 404)
+    source = None
+    if s_addr:
+        source = _find_host(s_addr)
+        if not source:
+            return None, None, (jsonify({"success": False, "error": "Source host not found"}), 404)
+        if source["address"] == backup["address"]:
+            return None, None, (jsonify({"success": False,
+                                         "error": "Backup host and source are the same machine"}), 400)
+    return backup, source, None
+
+
+@app.route("/api/miyagi/pairs")
+@login_required
+def api_miyagi_pairs():
+    """Every Miyagi pair of the estate, with the cycle state of its source."""
+    from app import backup_cycle, miyagi
+    pairs = miyagi.list_pairs(load_hosts())
+    states = backup_cycle.load_config()["state"]
+    for p in pairs:
+        st = states.get(p.get("source") or "") or {}
+        p["cycle_status"] = st.get("status") or ""
+        p["last_check"] = st.get("last_check") or 0
+        p["source_registered"] = bool(_find_host(p.get("source") or ""))
+    return jsonify({"pairs": pairs})
+
+
+@app.route("/api/miyagi/status")
+@login_required
+def api_miyagi_status():
+    """Setup state of a backup host and, with ``source``, of that pair."""
+    from app import miyagi
+    from app.replication import probe_ssh_trust
+    backup, source, err = _miyagi_hosts()
+    if err:
+        return err
+    out = miyagi.status(backup)
+    out["backup"] = {"address": backup["address"], "name": backup.get("name") or "",
+                     "standby": bool(backup.get("standby")), "wol_mac": backup.get("wol_mac") or ""}
+    if source and out["reachable"]:
+        out["config"] = miyagi.read_config(backup, source["address"])
+        out["trust"] = probe_ssh_trust(backup, source)
+        out["source"] = miyagi.source_facts(source)
+    elif source:
+        out["source"] = miyagi.source_facts(source)
+    return jsonify(out)
+
+
+@app.route("/api/miyagi/install", methods=["POST"])
+@login_required
+def api_miyagi_install():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    res = miyagi.install(backup)
+    audit_log("miyagi.install", target=backup["address"], host=backup["address"],
+              success=res["success"], details={"commit": res.get("commit"),
+                                              "repo": miyagi.repo_url(), "error": res.get("error")})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/update", methods=["GET"])
+@login_required
+def api_miyagi_update_check():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    return jsonify(miyagi.check_update(backup))
+
+
+@app.route("/api/miyagi/update", methods=["POST"])
+@login_required
+def api_miyagi_update():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    res = miyagi.apply_update(backup)
+    audit_log("miyagi.update", target=backup["address"], host=backup["address"],
+              success=res["success"], details={"commit": res.get("commit"),
+                                              "rolled_back": res.get("rolled_back", False)})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/hook", methods=["POST"])
+@login_required
+def api_miyagi_hook():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        res = miyagi.set_hook(backup, str(data.get("stage") or ""), str(data.get("name") or ""),
+                              bool(data.get("enable")))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    audit_log("miyagi.hook", target=backup["address"], host=backup["address"],
+              success=res["success"], details={"stage": data.get("stage"), "name": data.get("name"),
+                                              "enable": bool(data.get("enable"))})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/pubkey", methods=["POST"])
+@login_required
+def api_miyagi_pubkey():
+    """The backup host's public key (created if missing), to be entered on the
+    PBS by hand -- this tool does not connect to the backup server."""
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    return jsonify(miyagi.ensure_pubkey(backup))
+
+
+@app.route("/api/miyagi/pbs-probe", methods=["POST"])
+@login_required
+def api_miyagi_pbs_probe():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(miyagi.probe_pbs(backup, str(data.get("pbs_host") or ""),
+                                        data.get("port") or 22, str(data.get("user") or "root")))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+
+@app.route("/api/miyagi/config", methods=["POST"])
+@login_required
+def api_miyagi_config():
+    from app import miyagi
+    backup, source, err = _miyagi_hosts()
+    if err:
+        return err
+    if not source:
+        return jsonify({"success": False, "error": "source required"}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        res = miyagi.write_config(backup, source["address"], data.get("values") or {})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    audit_log("miyagi.config", target=f"{backup['address']}<-{source['address']}",
+              host=backup["address"], success=res["success"],
+              details={"config_path": res.get("config_path"), "error": res.get("error")})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/wol-arm", methods=["POST"])
+@login_required
+def api_miyagi_wol_arm():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    res = miyagi.arm_wol(backup)
+    audit_log("miyagi.wol_arm", target=backup["address"], host=backup["address"],
+              success=res["success"], details={"mac": res.get("mac")})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/schedule", methods=["POST"])
+@login_required
+def api_miyagi_schedule():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    order = data.get("order")
+    if not isinstance(order, list) or not all(isinstance(p, str) for p in order):
+        return jsonify({"success": False, "error": "order must be a list of config paths"}), 400
+    try:
+        res = miyagi.set_schedule(backup, order, bool(data.get("shutdown")),
+                                  on_boot=bool(data.get("on_boot", True)),
+                                  safety_time=str(data.get("safety_time") or ""))
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    audit_log("miyagi.schedule", target=backup["address"], host=backup["address"],
+              success=res["success"],
+              details={"order": res.get("order"), "cron": res.get("cron"),
+                       "shutdown": res.get("shutdown"), "error": res.get("error")})
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/schedule", methods=["DELETE"])
+@login_required
+def api_miyagi_schedule_remove():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    res = miyagi.remove_schedule(backup)
+    audit_log("miyagi.schedule.remove", target=backup["address"], host=backup["address"],
+              success=res["success"])
+    return jsonify(res), (200 if res["success"] else 400)
+
+
+@app.route("/api/miyagi/run", methods=["POST"])
+@login_required
+def api_miyagi_run():
+    """Start a run now: one source, or all sources through the wrapper. Poll
+    /api/replication/task?id=... for the result."""
+    from app import miyagi
+    backup, source, err = _miyagi_hosts()
+    if err:
+        return err
+    try:
+        task_id, joined = miyagi.run_async(backup, source["address"] if source else None)
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    if not joined:
+        audit_log("miyagi.run", target=backup["address"], host=backup["address"],
+                  details={"task_id": task_id, "source": source["address"] if source else "all"})
+    resp = {"success": True, "task_id": task_id}
+    if joined:
+        resp["already_running"] = True
+    return jsonify(resp)
+
+
+@app.route("/api/miyagi/log")
+@login_required
+def api_miyagi_log():
+    from app import miyagi
+    backup, _source, err = _miyagi_hosts()
+    if err:
+        return err
+    try:
+        lines = int(request.args.get("lines", 200))
+    except (TypeError, ValueError):
+        lines = 200
+    which = "cron" if request.args.get("which") == "cron" else "run"
+    return jsonify(miyagi.tail_log(backup, lines, which))
+
+
+# ---------------------------------------------------------------------------
 # API: backup cycle (the run of a pull setup, read from the source)
 # ---------------------------------------------------------------------------
 
